@@ -1,0 +1,795 @@
+local mp = require 'mp'
+local assdraw = require 'mp.assdraw'
+local utils = require 'mp.utils'
+local common = dofile(mp.find_config_file('script-modules/dfs_common.lua'))
+
+local options = {
+    width = 480,
+    row_height = 46,
+    max_rows = 12,
+    scale = 1.0,
+    scale_fullscreen = 1.25,
+    close_on_select = true,
+}
+require('mp.options').read_options(options, 'dfs_playlist')
+
+local overlay = mp.create_osd_overlay('ass-events')
+overlay.z = 1100
+
+local function bgr(hex)
+    return hex:sub(5, 6) .. hex:sub(3, 4) .. hex:sub(1, 2)
+end
+
+-- Palette aligned with DFSorter Dark Theme (theme.py)
+local PALETTE = {
+    panel       = bgr('181C21'),
+    header      = bgr('1D232A'),
+    search_bg   = bgr('13171C'),
+    border      = bgr('2D343D'),
+    border_hi   = bgr('3D929B'),
+    divider     = bgr('252C34'),
+    hover       = bgr('242B33'),
+    selected    = bgr('222A33'),
+    active_bg   = bgr('173D43'),
+    active_hov  = bgr('1C4951'),
+    accent      = bgr('43B6C3'),
+    danger      = bgr('EF6A70'),
+    text_hi     = bgr('F1F4F6'),
+    text_mid    = bgr('D3DBE2'),
+    text_sec    = bgr('9BA6B2'),
+    text_muted  = bgr('67727E'),
+    scroll_trk  = bgr('222830'),
+    scroll_thb  = bgr('44505D'),
+}
+
+local state = {
+    open = false,
+    query = '',
+    items = {},          -- filtered items: {pos=0-based, title=..., ext=..., raw=..., current=bool}
+    total = 0,
+    folder = '',
+    cursor = 1,          -- 1-based index in state.items
+    scroll = 0,          -- 0-based top visible item offset
+    hover_row = nil,     -- 1-based index in state.items
+    hover_action = nil,  -- 'up' | 'down' | 'remove' | nil on hover_row
+    hover_close = false,
+    geom = nil,          -- cached panel geometry in OSD pixels
+    binds = {},
+}
+
+local render, close_drawer, open_drawer
+
+local function alpha_hex(opacity)
+    local clamped = math.max(0, math.min(1, opacity))
+    return string.format('%02X', math.floor(255 * (1 - clamped) + 0.5))
+end
+
+local function ass_escape(text)
+    if not text then return '' end
+    return tostring(text)
+        :gsub('\\', '\\\\')
+        :gsub('{', '\\{')
+        :gsub('}', '\\}')
+        :gsub('\r?\n', ' ')
+end
+
+local function round_rect_path(x0, y0, x1, y1, r)
+    local d = assdraw.ass_new()
+    d:new_event()
+    d:draw_start()
+    r = math.max(0, math.min(r or 0, (x1 - x0) / 2, (y1 - y0) / 2))
+    if r <= 0.5 then
+        d:rect_cw(x0, y0, x1, y1)
+    else
+        local c = r * 0.55228475
+        d:move_to(x0 + r, y0)
+        d:line_to(x1 - r, y0)
+        d:bezier_curve(x1 - r + c, y0, x1, y0 + r - c, x1, y0 + r)
+        d:line_to(x1, y1 - r)
+        d:bezier_curve(x1, y1 - r + c, x1 - r + c, y1, x1 - r, y1)
+        d:line_to(x0 + r, y1)
+        d:bezier_curve(x0 + r - c, y1, x0, y1 - r + c, x0, y1 - r)
+        d:line_to(x0, y0 + r)
+        d:bezier_curve(x0, y0 + r - c, x0 + r - c, y0, x0 + r, y0)
+    end
+    d:draw_stop()
+    return d.text
+end
+
+local function fill_rect(lines, x0, y0, x1, y1, r, color, opacity, border_w, border_color, border_opacity)
+    local bw = border_w or 0
+    local tags = string.format(
+        '{\\an7\\pos(0,0)\\bord%.2f\\shad0\\1c&H%s&\\1a&H%s&%s\\p1}',
+        bw, color, alpha_hex(opacity or 1),
+        bw > 0 and string.format('\\3c&H%s&\\3a&H%s&', border_color or color, alpha_hex(border_opacity or opacity or 1)) or ''
+    )
+    lines[#lines + 1] = tags .. round_rect_path(x0, y0, x1, y1, r)
+end
+
+local function clean_entry(entry, index)
+    local raw = entry.title
+    local filename = entry.filename or ''
+    if not raw or raw == '' then
+        raw = filename:gsub('^.*[\\/]', '')
+        if raw == '' then raw = 'Item ' .. index end
+    end
+    local stem, ext = raw:match('^(.+)%.([%w]+)$')
+    if stem and #ext <= 5 then
+        return stem, ext:upper(), raw
+    end
+    return raw, '', raw
+end
+
+local function current_folder_label(playlist)
+    local path = mp.get_property('path') or (playlist[1] and playlist[1].filename) or ''
+    if path == '' or path:match('^%a[%w+.-]*://') then return '' end
+    local full = utils.join_path(mp.get_property('working-directory', ''), path)
+    local dir = utils.split_path(full:gsub('[\\/]+$', ''))
+    dir = (dir or ''):gsub('[\\/]+$', '')
+    return dir:match('([^\\/]+)$') or ''
+end
+
+local function clamp_scroll()
+    local visible = math.max(1, options.max_rows)
+    local max_scroll = math.max(0, #state.items - visible)
+    state.scroll = math.max(0, math.min(state.scroll, max_scroll))
+end
+
+local function ensure_cursor_visible()
+    if #state.items == 0 then
+        state.cursor = 0
+        state.scroll = 0
+        return
+    end
+    state.cursor = math.max(1, math.min(state.cursor, #state.items))
+    local visible = math.max(1, options.max_rows)
+    if state.cursor - 1 < state.scroll then
+        state.scroll = state.cursor - 1
+    elseif state.cursor > state.scroll + visible then
+        state.scroll = state.cursor - visible
+    end
+    clamp_scroll()
+end
+
+local function rebuild_items(preserve_pos)
+    local playlist = mp.get_property_native('playlist', {}) or {}
+    local current_pos = mp.get_property_number('playlist-pos', -1)
+    state.total = #playlist
+    state.folder = current_folder_label(playlist)
+
+    local query = state.query:lower()
+    local filtered = {}
+    local active_filtered_idx = nil
+    local preserved_idx = nil
+
+    for i, entry in ipairs(playlist) do
+        local pos = i - 1
+        local title, ext, raw = clean_entry(entry, i)
+        local is_current = (entry.current == true) or (pos == current_pos)
+        if query == '' or raw:lower():find(query, 1, true) or tostring(i):find(query, 1, true) then
+            filtered[#filtered + 1] = {
+                pos = pos,
+                num = i,
+                title = title,
+                ext = ext,
+                raw = raw,
+                current = is_current,
+            }
+            if is_current and not active_filtered_idx then
+                active_filtered_idx = #filtered
+            end
+            if preserve_pos ~= nil and pos == preserve_pos then
+                preserved_idx = #filtered
+            end
+        end
+    end
+
+    state.items = filtered
+    if preserved_idx then
+        state.cursor = preserved_idx
+    elseif query ~= '' then
+        state.cursor = #filtered > 0 and 1 or 0
+        state.scroll = 0
+    elseif active_filtered_idx then
+        state.cursor = active_filtered_idx
+    elseif state.cursor < 1 or state.cursor > #filtered then
+        state.cursor = #filtered > 0 and 1 or 0
+    end
+    ensure_cursor_visible()
+end
+
+local function update_button()
+    local count = mp.get_property_number('playlist-count', 0)
+    common.button('dfs-playlist', {
+        icon = 'playlist_play',
+        badge = count > 1 and tostring(count) or nil,
+        active = state.open,
+        tooltip = 'Playlist (P)',
+        command = common.binding('toggle'),
+    })
+end
+
+local function hit_test(mx, my)
+    local g = state.geom
+    if not g or not mx or not my then return 'outside' end
+    if mx < g.x0 or mx > g.x1 or my < g.y0 or my > g.y1 then
+        return 'outside'
+    end
+    if mx >= g.close_x0 and mx <= g.close_x1 and my >= g.close_y0 and my <= g.close_y1 then
+        return 'close'
+    end
+    if my >= g.list_y0 and my <= g.list_y1 and #state.items > 0 then
+        local rel = math.floor((my - g.list_y0) / g.row_step)
+        local idx = state.scroll + rel + 1
+        if idx >= 1 and idx <= #state.items and idx <= state.scroll + g.visible_rows then
+            local row_y0 = g.list_y0 + rel * g.row_step
+            if my <= row_y0 + g.row_h then
+                if state.total > 1 and mx >= g.actions_start_x then
+                    if g.can_reorder and mx >= g.up_x0 and mx <= g.up_x1 then
+                        return 'up', idx
+                    elseif g.can_reorder and mx >= g.dn_x0 and mx <= g.dn_x1 then
+                        return 'down', idx
+                    elseif mx >= g.rem_x0 and mx <= g.rem_x1 then
+                        return 'remove', idx
+                    end
+                    return 'row_gap', idx
+                end
+                return 'row', idx
+            end
+        end
+    end
+    return 'panel'
+end
+
+local function update_hover()
+    if not state.open then return end
+    local pos = mp.get_property_native('mouse-pos')
+    local prev_row, prev_act, prev_close = state.hover_row, state.hover_action, state.hover_close
+    state.hover_row, state.hover_action, state.hover_close = nil, nil, false
+    if pos and pos.hover ~= false and pos.x and pos.y then
+        local zone, idx = hit_test(pos.x, pos.y)
+        if zone == 'close' then
+            state.hover_close = true
+        elseif zone == 'up' or zone == 'down' or zone == 'remove' then
+            state.hover_row = idx
+            state.hover_action = zone
+        elseif zone == 'row' or zone == 'row_gap' then
+            state.hover_row = idx
+        end
+    end
+    if prev_row ~= state.hover_row or prev_act ~= state.hover_action or prev_close ~= state.hover_close then
+        render()
+    end
+end
+
+render = function()
+    if not state.open then
+        overlay:remove()
+        return
+    end
+    local w, h = mp.get_osd_size()
+    if not w or not h or w <= 0 or h <= 0 then return end
+    local hidpi = mp.get_property_number('display-hidpi-scale', 1)
+    local full = mp.get_property_bool('fullscreen') or mp.get_property_bool('window-maximized')
+    local dpi = hidpi * (full and options.scale_fullscreen or options.scale)
+
+    local margin = math.floor(16 * dpi + 0.5)
+    local pad = math.floor(12 * dpi + 0.5)
+    local panel_w = math.min(math.floor(options.width * dpi + 0.5), math.max(300, w - margin * 2))
+    local row_h = math.floor(options.row_height * dpi + 0.5)
+    local row_gap = math.max(1, math.floor(2 * dpi + 0.5))
+    local row_step = row_h + row_gap
+
+    local header_h = math.floor(52 * dpi + 0.5)
+    local search_h = math.floor(38 * dpi + 0.5)
+    local footer_h = math.floor(32 * dpi + 0.5)
+    local top_block = header_h + search_h + pad
+
+    local avail_list_h = math.max(row_h, h - margin * 2 - top_block - footer_h - pad)
+    local max_fit = math.max(1, math.min(options.max_rows, math.floor((avail_list_h + row_gap) / row_step)))
+    local shown_rows = math.max(1, math.min(#state.items, max_fit))
+    clamp_scroll()
+    if #state.items > 0 and state.scroll > math.max(0, #state.items - max_fit) then
+        state.scroll = math.max(0, #state.items - max_fit)
+    end
+
+    local list_h = shown_rows * row_step - row_gap
+    local panel_h = top_block + list_h + pad + footer_h
+    local x1 = w - margin
+    local x0 = x1 - panel_w
+    local y0 = margin
+    local y1 = y0 + panel_h
+
+    local list_y0 = y0 + top_block
+    local list_y1 = list_y0 + list_h
+    local close_size = math.floor(28 * dpi + 0.5)
+    local close_x1 = x1 - pad
+    local close_x0 = close_x1 - close_size
+    local close_y0 = y0 + math.floor((header_h - close_size) / 2)
+    local close_y1 = close_y0 + close_size
+    local scroll_reserve = (#state.items > max_fit) and math.floor(8 * dpi + 0.5) or 0
+    local row_x0 = x0 + pad
+    local row_x1 = x1 - pad - scroll_reserve
+
+    local act_s = math.floor(28 * dpi + 0.5)
+    local act_gap = math.floor(3 * dpi + 0.5)
+    local act_pad = math.floor(6 * dpi + 0.5)
+    local can_reorder = (state.query == '' and state.total > 1)
+    local rem_x1 = row_x1 - act_pad
+    local rem_x0 = rem_x1 - act_s
+    local dn_x1 = rem_x0 - act_gap
+    local dn_x0 = dn_x1 - act_s
+    local up_x1 = dn_x0 - act_gap
+    local up_x0 = up_x1 - act_s
+    local actions_start_x = can_reorder and up_x0 or rem_x0
+
+    state.geom = {
+        x0 = x0, y0 = y0, x1 = x1, y1 = y1,
+        list_y0 = list_y0, list_y1 = list_y1,
+        row_h = row_h, row_step = row_step, visible_rows = max_fit,
+        close_x0 = close_x0, close_y0 = close_y0, close_x1 = close_x1, close_y1 = close_y1,
+        can_reorder = can_reorder,
+        act_s = act_s,
+        actions_start_x = actions_start_x,
+        up_x0 = up_x0, up_x1 = up_x1,
+        dn_x0 = dn_x0, dn_x1 = dn_x1,
+        rem_x0 = rem_x0, rem_x1 = rem_x1,
+    }
+
+    local lines = {}
+    local radius = math.floor(8 * dpi + 0.5)
+    local row_radius = math.floor(5 * dpi + 0.5)
+    local font_title = math.floor(21 * dpi + 0.5)
+    local font_row = math.floor(19 * dpi + 0.5)
+    local font_small = math.floor(16 * dpi + 0.5)
+    local font_tiny = math.floor(14 * dpi + 0.5)
+
+    -- Soft drop backdrop + main dark-slate panel
+    fill_rect(lines, x0 - 1, y0 - 1, x1 + 1, y1 + 1, radius + 1, '000000', 0.28)
+    fill_rect(lines, x0, y0, x1, y1, radius, PALETTE.panel, 0.94, 1 * dpi, PALETTE.border, 0.95)
+
+    -- Header title + count/folder subtitle
+    local head_cy = y0 + header_h / 2
+    local count_text = state.query ~= ''
+        and string.format('%d / %d', #state.items, state.total)
+        or string.format('%d %s', state.total, state.total == 1 and 'item' or 'items')
+    if state.folder ~= '' then
+        count_text = count_text .. '  ·  ' .. state.folder
+    end
+
+    local title_clip = string.format('\\clip(%d,%d,%d,%d)', x0 + pad, y0, close_x0 - math.floor(6 * dpi), y0 + header_h)
+    lines[#lines + 1] = string.format(
+        '{\\an4\\pos(%.1f,%.1f)\\fnSegoe UI Semibold\\fs%d\\bord0\\shad0\\1c&H%s&%s}Playlist{\\fnSegoe UI\\fs%d\\1c&H%s&}   %s',
+        x0 + pad + 2 * dpi, head_cy, font_title, PALETTE.text_hi, title_clip,
+        font_small, PALETTE.text_sec, ass_escape(count_text)
+    )
+
+    -- Header close button
+    if state.hover_close then
+        fill_rect(lines, close_x0, close_y0, close_x1, close_y1, math.floor(5 * dpi), PALETTE.hover, 0.95)
+    end
+    local icon_fs = math.floor(18 * dpi + 0.5)
+    lines[#lines + 1] = string.format(
+        '{\\an5\\pos(%.1f,%.1f)\\fnMaterialIconsRound-Regular\\fs%d\\bord0\\shad0\\1c&H%s&\\1a&H%s&}close',
+        (close_x0 + close_x1) / 2, (close_y0 + close_y1) / 2, icon_fs,
+        state.hover_close and PALETTE.text_hi or PALETTE.text_sec, alpha_hex(0.92)
+    )
+
+    -- Search input bar
+    local sx0, sy0 = x0 + pad, y0 + header_h
+    local sx1, sy1 = x1 - pad, sy0 + search_h
+    local has_query = state.query ~= ''
+    fill_rect(
+        lines, sx0, sy0, sx1, sy1, row_radius,
+        PALETTE.search_bg, 0.92,
+        1 * dpi, has_query and PALETTE.border_hi or PALETTE.divider, 0.95
+    )
+    local scy = (sy0 + sy1) / 2
+    local s_clip = string.format('\\clip(%d,%d,%d,%d)', sx0 + math.floor(10 * dpi), sy0, sx1 - math.floor(10 * dpi), sy1)
+    if has_query then
+        lines[#lines + 1] = string.format(
+            '{\\an4\\pos(%.1f,%.1f)\\fnSegoe UI\\fs%d\\bord0\\shad0\\1c&H%s&%s}%s{\\1c&H%s&}|',
+            sx0 + 10 * dpi, scy, font_small, PALETTE.text_hi, s_clip,
+            ass_escape(state.query), PALETTE.accent
+        )
+    else
+        lines[#lines + 1] = string.format(
+            '{\\an4\\pos(%.1f,%.1f)\\fnSegoe UI\\fs%d\\bord0\\shad0\\1c&H%s&%s}Type to filter playlist…',
+            sx0 + 10 * dpi, scy, font_small, PALETTE.text_muted, s_clip
+        )
+    end
+
+    --Playlist rows
+    if #state.items == 0 then
+        local ey = (list_y0 + list_y1) / 2
+        lines[#lines + 1] = string.format(
+            '{\\an5\\pos(%.1f,%.1f)\\fnSegoe UI\\fs%d\\bord0\\shad0\\1c&H%s&}%s',
+            (x0 + x1) / 2, ey, font_row, PALETTE.text_muted,
+            has_query and 'No matching items' or 'Playlist is empty'
+        )
+    else
+        local num_col_w = math.floor(40 * dpi + 0.5)
+        for vis = 1, math.min(max_fit, #state.items - state.scroll) do
+            local idx = state.scroll + vis
+            local item = state.items[idx]
+            local ry0 = list_y0 + (vis - 1) * row_step
+            local ry1 = ry0 + row_h
+            local rcy = (ry0 + ry1) / 2
+            local is_cur = item.current
+            local is_sel = (idx == state.cursor)
+            local is_hov = (idx == state.hover_row)
+
+            if is_cur then
+                fill_rect(
+                    lines, row_x0, ry0, row_x1, ry1, row_radius,
+                    (is_hov or is_sel) and PALETTE.active_hov or PALETTE.active_bg, 0.95,
+                    is_sel and (1 * dpi) or 0, PALETTE.border_hi, 0.65
+                )
+                -- Cyan left accent bar (DFSorter active selection cue)
+                local bar_pad = math.floor(7 * dpi + 0.5)
+                fill_rect(
+                    lines, row_x0 + math.floor(3 * dpi), ry0 + bar_pad,
+                    row_x0 + math.floor(6 * dpi), ry1 - bar_pad,
+                    1.5 * dpi, PALETTE.accent, 1.0
+                )
+            elseif is_hov or is_sel then
+                fill_rect(
+                    lines, row_x0, ry0, row_x1, ry1, row_radius,
+                    is_hov and PALETTE.hover or PALETTE.selected, 0.92
+                )
+            end
+
+            -- Index or playing indicator
+            local idx_cx = row_x0 + math.floor(num_col_w * 0.56)
+            if is_cur then
+                local tri = assdraw.ass_new()
+                tri:new_event()
+                tri:draw_start()
+                local ts = 4.5 * dpi
+                tri:move_to(idx_cx - ts * 0.7, rcy - ts)
+                tri:line_to(idx_cx + ts * 0.95, rcy)
+                tri:line_to(idx_cx - ts * 0.7, rcy + ts)
+                tri:draw_stop()
+                lines[#lines + 1] = string.format(
+                    '{\\an7\\pos(0,0)\\bord0\\shad0\\1c&H%s&\\1a&H00&\\p1}%s',
+                    PALETTE.accent, tri.text
+                )
+            else
+                lines[#lines + 1] = string.format(
+                    '{\\an5\\pos(%.1f,%.1f)\\fnSegoe UI\\fs%d\\bord0\\shad0\\1c&H%s&}%02d',
+                    idx_cx, rcy, font_small,
+                    (is_sel or is_hov) and PALETTE.text_sec or PALETTE.text_muted,
+                    item.num
+                )
+            end
+
+            -- Right metadata / hover action buttons (Move Up, Move Down, Remove)
+            local right_limit = row_x1 - math.floor(10 * dpi)
+            if is_hov and state.total > 1 then
+                local by0 = math.floor(rcy - act_s / 2 + 0.5)
+                local by1 = by0 + act_s
+                local btn_r = math.floor(5 * dpi + 0.5)
+                local function draw_action(bx0, bx1, glyph, kind, enabled)
+                    local hovered = enabled and (state.hover_action == kind)
+                    if hovered then
+                        fill_rect(
+                            lines, bx0, by0, bx1, by1, btn_r,
+                            PALETTE.panel, 0.88, 1 * dpi,
+                            kind == 'remove' and PALETTE.danger or PALETTE.border, 0.55
+                        )
+                    end
+                    local col = not enabled and PALETTE.text_muted
+                        or (hovered and (kind == 'remove' and PALETTE.danger or PALETTE.text_hi) or PALETTE.text_sec)
+                    local op = enabled and (hovered and 1.0 or 0.88) or 0.30
+                    lines[#lines + 1] = string.format(
+                        '{\\an5\\pos(%.1f,%.1f)\\fnMaterialIconsRound-Regular\\fs%d\\bord0\\shad0\\1c&H%s&\\1a&H%s&}%s',
+                        (bx0 + bx1) / 2, rcy, icon_fs, col, alpha_hex(op), glyph
+                    )
+                end
+                if can_reorder then
+                    draw_action(up_x0, up_x1, 'arrow_upward', 'up', item.pos > 0)
+                    draw_action(dn_x0, dn_x1, 'arrow_downward', 'down', item.pos < state.total - 1)
+                end
+                draw_action(rem_x0, rem_x1, 'close', 'remove', true)
+                right_limit = actions_start_x - math.floor(8 * dpi)
+            elseif item.ext ~= '' then
+                local ext_w = math.floor((#item.ext * 8.5 + 10) * dpi)
+                lines[#lines + 1] = string.format(
+                    '{\\an6\\pos(%.1f,%.1f)\\fnSegoe UI Semibold\\fs%d\\bord0\\shad0\\1c&H%s&}%s',
+                    right_limit, rcy, font_tiny,
+                    is_cur and PALETTE.accent or PALETTE.text_muted,
+                    ass_escape(item.ext)
+                )
+                right_limit = right_limit - ext_w
+            end
+
+            -- Filename stem
+            local tx0 = row_x0 + num_col_w + math.floor(2 * dpi)
+            if right_limit > tx0 + 20 then
+                local row_clip = string.format('\\clip(%d,%d,%d,%d)', tx0, ry0, math.floor(right_limit), ry1)
+                lines[#lines + 1] = string.format(
+                    '{\\an4\\pos(%.1f,%.1f)\\fn%s\\fs%d\\bord0\\shad0\\1c&H%s&%s}%s',
+                    tx0, rcy,
+                    is_cur and 'Segoe UI Semibold' or 'Segoe UI', font_row,
+                    (is_cur or is_sel or is_hov) and PALETTE.text_hi or PALETTE.text_mid,
+                    row_clip, ass_escape(item.title)
+                )
+            end
+        end
+
+        -- Slim scrollbar when needed
+        if #state.items > max_fit then
+            local sb_x1 = x1 - math.floor(5 * dpi)
+            local sb_x0 = sb_x1 - math.max(2, math.floor(3 * dpi))
+            fill_rect(lines, sb_x0, list_y0, sb_x1, list_y1, 1.5 * dpi, PALETTE.scroll_trk, 0.7)
+            local ratio = max_fit / #state.items
+            local th_h = math.max(math.floor(22 * dpi), math.floor(list_h * ratio))
+            local max_s = #state.items - max_fit
+            local th_y0 = list_y0 + math.floor((list_h - th_h) * (state.scroll / max_s))
+            fill_rect(lines, sb_x0, th_y0, sb_x1, th_y0 + th_h, 1.5 * dpi, PALETTE.scroll_thb, 0.95)
+        end
+    end
+
+    -- Subtle footer shortcut bar
+    local div_y = y1 - footer_h
+    fill_rect(lines, x0 + pad, div_y, x1 - pad, div_y + math.max(1, math.floor(1 * dpi)), 0, PALETTE.divider, 0.85)
+    lines[#lines + 1] = string.format(
+        '{\\an5\\pos(%.1f,%.1f)\\fnSegoe UI\\fs%d\\bord0\\shad0\\1c&H%s&}Enter play  ·  [ ] prev/next  ·  Ctrl+↑↓ reorder  ·  Del remove',
+        (x0 + x1) / 2, div_y + footer_h / 2, font_tiny, PALETTE.text_muted
+    )
+
+    overlay.res_x, overlay.res_y = w, h
+    overlay.data = table.concat(lines, '\n')
+    overlay:update()
+end
+
+local function play_index(idx, keep_open)
+    local item = state.items[idx]
+    if not item then return end
+    mp.set_property_number('playlist-pos', item.pos)
+    if options.close_on_select and not keep_open then
+        close_drawer()
+    else
+        rebuild_items(item.pos)
+        render()
+    end
+end
+
+local function remove_index(idx)
+    local item = state.items[idx]
+    if not item then return end
+    if state.total <= 1 then
+        mp.osd_message('Keep at least one item in playlist')
+        return
+    end
+    mp.commandv('playlist-remove', tostring(item.pos))
+    local next_cursor = math.min(idx, math.max(1, #state.items - 1))
+    state.cursor = next_cursor
+    rebuild_items()
+    render()
+end
+
+local function move_index(idx, delta)
+    if state.query ~= '' then
+        mp.osd_message('Clear search filter before reordering')
+        return
+    end
+    local item = state.items[idx]
+    if not item then return end
+    local target = item.pos + delta
+    if target < 0 or target >= state.total then return end
+    -- mpv playlist-move moves index1 before index2
+    local dest = delta < 0 and target or (target + 1)
+    mp.commandv('playlist-move', tostring(item.pos), tostring(dest))
+    rebuild_items(target)
+    update_hover()
+    render()
+end
+
+local function move_selected(delta)
+    move_index(state.cursor, delta)
+end
+
+local function bind_key(key, name, fn, flags)
+    local id = 'dfs_pl_' .. name
+    state.binds[#state.binds + 1] = id
+    mp.add_forced_key_binding(key, id, fn, flags)
+end
+
+local function clear_binds()
+    for _, id in ipairs(state.binds) do
+        mp.remove_key_binding(id)
+    end
+    state.binds = {}
+end
+
+local function append_query(ch)
+    if not ch or ch == '' then return end
+    if ch:byte(1) < 32 then return end
+    state.query = state.query .. ch
+    rebuild_items()
+    render()
+end
+
+local function backspace_query()
+    if state.query == '' then return end
+    -- UTF-8 safe single codepoint removal
+    state.query = state.query:gsub('[%z\1-\127\194-\244][\128-\191]*$', '')
+    rebuild_items()
+    render()
+end
+
+local function install_binds()
+    clear_binds()
+    bind_key('ESC', 'esc', function()
+        if state.query ~= '' then
+            state.query = ''
+            rebuild_items()
+            render()
+        else
+            close_drawer()
+        end
+    end)
+    bind_key('ENTER', 'enter', function() play_index(state.cursor, false) end)
+    bind_key('KP_ENTER', 'kp_enter', function() play_index(state.cursor, false) end)
+    bind_key('Alt+ENTER', 'alt_enter', function() play_index(state.cursor, true) end)
+    bind_key('UP', 'up', function()
+        if #state.items > 0 then state.cursor = math.max(1, state.cursor - 1); ensure_cursor_visible(); render() end
+    end, {repeatable = true})
+    bind_key('DOWN', 'down', function()
+        if #state.items > 0 then state.cursor = math.min(#state.items, state.cursor + 1); ensure_cursor_visible(); render() end
+    end, {repeatable = true})
+    bind_key('PGUP', 'pgup', function()
+        if #state.items > 0 then state.cursor = math.max(1, state.cursor - options.max_rows); ensure_cursor_visible(); render() end
+    end, {repeatable = true})
+    bind_key('PGDWN', 'pgdwn', function()
+        if #state.items > 0 then state.cursor = math.min(#state.items, state.cursor + options.max_rows); ensure_cursor_visible(); render() end
+    end, {repeatable = true})
+    bind_key('HOME', 'home', function()
+        if #state.items > 0 then state.cursor = 1; ensure_cursor_visible(); render() end
+    end)
+    bind_key('END', 'end_key', function()
+        if #state.items > 0 then state.cursor = #state.items; ensure_cursor_visible(); render() end
+    end)
+    bind_key('Ctrl+UP', 'move_up', function() move_selected(-1) end, {repeatable = true})
+    bind_key('Ctrl+DOWN', 'move_down', function() move_selected(1) end, {repeatable = true})
+    bind_key('DEL', 'del', function() remove_index(state.cursor) end)
+    bind_key('BS', 'bs', backspace_query, {repeatable = true})
+    bind_key('Ctrl+BS', 'ctrl_bs', function()
+        if state.query ~= '' then state.query = ''; rebuild_items(); render() end
+    end)
+    bind_key('WHEEL_UP', 'wheel_up', function()
+        state.scroll = state.scroll - 3
+        clamp_scroll()
+        update_hover()
+        render()
+    end)
+    bind_key('WHEEL_DOWN', 'wheel_down', function()
+        state.scroll = state.scroll + 3
+        clamp_scroll()
+        update_hover()
+        render()
+    end)
+    bind_key('MBTN_LEFT', 'click', function(info)
+        if info.event == 'up' then return end
+        local pos = mp.get_property_native('mouse-pos')
+        if not pos or not pos.x or not pos.y then close_drawer(); return end
+        local zone, idx = hit_test(pos.x, pos.y)
+        if zone == 'outside' or zone == 'close' then
+            close_drawer()
+        elseif zone == 'up' then
+            move_index(idx, -1)
+        elseif zone == 'down' then
+            move_index(idx, 1)
+        elseif zone == 'remove' then
+            remove_index(idx)
+        elseif zone == 'row' then
+            state.cursor = idx
+            play_index(idx, false)
+        end
+    end, {complex = true})
+    bind_key('Alt+MBTN_LEFT', 'alt_click', function(info)
+        if info.event == 'up' then return end
+        local pos = mp.get_property_native('mouse-pos')
+        if not pos or not pos.x or not pos.y then return end
+        local zone, idx = hit_test(pos.x, pos.y)
+        if zone == 'row' then
+            state.cursor = idx
+            play_index(idx, true)
+        end
+    end, {complex = true})
+    bind_key('MBTN_RIGHT', 'rclick', function(info)
+        if info.event == 'up' then return end
+        close_drawer()
+    end, {complex = true})
+    bind_key('any_unicode', 'unicode', function(info)
+        if info.event == 'up' then return end
+        if info.key_text and info.key_text ~= '' then
+            -- Let P toggle the drawer closed when no search query has been started yet
+            if state.query == '' and (info.key_text == 'p' or info.key_text == 'P') then
+                close_drawer()
+                return
+            end
+            append_query(info.key_text)
+        end
+    end, {repeatable = true, complex = true})
+    for d = 0, 9 do
+        local digit = tostring(d)
+        bind_key('KP' .. digit, 'kp_' .. digit, function() append_query(digit) end, {repeatable = true})
+    end
+end
+
+open_drawer = function()
+    if state.open then return end
+    mp.commandv('script-message-to', 'uosc', 'close-menu')
+    mp.commandv('script-message-to', 'uosc', 'disable-elements', 'dfs-playlist', 'volume,top_bar')
+    state.open = true
+    state.query = ''
+    state.hover_row, state.hover_action, state.hover_close = nil, nil, false
+    rebuild_items()
+    install_binds()
+    update_button()
+    update_hover()
+    render()
+    mp.set_property_native('user-data/dfreel/playlist-open', true)
+end
+
+close_drawer = function()
+    if not state.open then return end
+    state.open = false
+    state.query = ''
+    state.geom = nil
+    state.hover_row, state.hover_action, state.hover_close = nil, nil, false
+    clear_binds()
+    overlay:remove()
+    mp.set_property_native('user-data/dfreel/playlist-open', false)
+    mp.commandv('script-message-to', 'uosc', 'disable-elements', 'dfs-playlist', '')
+    update_button()
+end
+
+local function toggle_drawer()
+    if state.open then close_drawer() else open_drawer() end
+end
+
+mp.add_key_binding(nil, 'toggle', toggle_drawer)
+mp.add_key_binding(nil, 'open', open_drawer)
+mp.add_key_binding(nil, 'close', close_drawer)
+
+mp.observe_property('playlist', 'native', function()
+    update_button()
+    if state.open then
+        rebuild_items()
+        render()
+    end
+end)
+mp.observe_property('playlist-pos', 'number', function()
+    if state.open then
+        rebuild_items()
+        render()
+    end
+end)
+mp.observe_property('osd-dimensions', 'native', function()
+    if state.open then render() end
+end)
+mp.observe_property('fullscreen', 'bool', function()
+    if state.open then render() end
+end)
+mp.observe_property('window-maximized', 'bool', function()
+    if state.open then render() end
+end)
+mp.observe_property('mouse-pos', 'native', function()
+    if state.open then update_hover() end
+end)
+mp.observe_property('user-data/uosc/menu/type', 'native', function(_, menu_type)
+    if state.open and type(menu_type) == 'string' then
+        close_drawer()
+    end
+end)
+
+mp.register_event('shutdown', close_drawer)
+
+mp.add_timeout(0.1, function()
+    mp.commandv('script-message-to', 'uosc', 'overwrite-binding', 'playlist', 'script-binding dfs_playlist/toggle')
+    mp.commandv('script-message-to', 'uosc', 'overwrite-binding', 'items', 'script-binding dfs_playlist/toggle')
+    update_button()
+end)

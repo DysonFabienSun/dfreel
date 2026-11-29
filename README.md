@@ -1,71 +1,66 @@
 # DFReel
 
-DFReel is a portable Windows 11 mpv setup for everyday playback and raw gameplay captures.
-It pairs uosc with D3D11 HDR playback, capture audio mixing, and quick clip exports.
+**Portable Windows 11 `mpv` setup for everyday video playback and raw gameplay captures.** DFReel pairs a clean borderless `uosc` interface with native D3D11 HDR passthrough, automatic multi-track capture audio mixing, a right-side folder playlist drawer, and quick in-player clip sharing.
 
-![DFReel with an HDR clip in SDR preview, a seek thumbnail, and trim markers](assets/playback.png)
+![DFReel showing an HDR clip in SDR preview with seek thumbnail and trim markers](assets/playback.png)
 
-Demo frame from Artemis I, courtesy of [NASA Johnson](https://commons.wikimedia.org/wiki/File:Earth_rising_behind_the_Moon.jpg).
+*Demo frame from Artemis I, courtesy of [NASA Johnson](https://commons.wikimedia.org/wiki/File:Earth_rising_behind_the_Moon.jpg).*
 
-## Setup
+## Quick Start
 
-Run from the DFReel folder on Windows 11 with an x86-64-v3 CPU.
+Requires Windows 11 on an `x86-64-v3` CPU. From a writable folder:
 
 ```powershell
 .\setup-player.ps1
 .\mpv.exe
 ```
 
-Setup pins and verifies mpv, FFmpeg, uosc, thumbfast, and autoload with SHA-256.
-Use `-NoProxy` to skip the optional PowerShell profile proxy helpers.
-Open a file with `Ctrl+O`, drop files or a folder onto the window, or pass a path or direct media URL to `mpv.exe`.
-`Ctrl+L` opens a path or URL from the clipboard. Shift-drop appends to the playlist.
+`setup-player.ps1` downloads and verifies SHA-256 checksums for `mpv`, `FFmpeg`, `uosc`, `thumbfast`, and `autoload` locally inside the folder (`%APPDATA%\mpv` is never used). Pass `-NoProxy` to skip optional PowerShell profile proxy helpers.
 
-For Explorer integration, run `setup\register-file-assoc.ps1`, then choose DFReel in Windows Default Apps if desired.
-`setup\unregister-file-assoc.ps1` removes the registration.
+Drop files or a folder onto the window (`Shift`+drop appends to the playlist), press **Ctrl+O** to browse files, or press **Ctrl+L** to open a path or URL from the clipboard.
 
-## Playback
+To add **DFReel** to Windows *Open with* and *Default apps* (current user only, reversible):
 
-- **HDR** uses the D3D11 swapchain and applies the limited-range override to matching NVIDIA HDR filenames. The HDR badge also exposes BT.2390, Hable, and manual input range.
-- **Capture audio** mixes eligible mono and stereo stems. The mixer menu offers solo and custom track selections. Language conflicts, surround tracks, and commentary flags keep automatic mixing off.
-- **Folder playback** fills the playlist with nearby videos in natural filename order. Press `P` or click the list icon near the bottom right to open the searchable playlist in the center of the player. Use `Ctrl+O` to browse folders. The upstream autoload script can add up to 5,000 neighbors on either side when a file opens.
-- **Frames and highlights** capture the current rendered frame as SDR and jump to 40 seconds before the end of an instant replay.
+```powershell
+.\setup\register-file-assoc.ps1
+# Remove later with: .\setup\unregister-file-assoc.ps1
+```
 
-The NVIDIA range policy, `amix` graph, and Share tone-mapping recipe come from [DFSorter](https://github.com/DysonFabienSun/dfsorter).
+## What's Custom Here
+
+The NVIDIA HDR range policy, `amix` filter graph, fixed-size HUD feedback badges, dark-slate playlist styling, and BT.2390 Share pipeline are adapted from [DFSorter](https://github.com/DysonFabienSun/dfsorter):
+
+- **Always-on Windows HDR (`dfs-hdr-policy.lua`):** Drives the D3D11 swapchain directly—passing PQ/HLG content through in native HDR while keeping SDR videos at desktop SDR brightness. Automatically applies `limited` color range to matching NVIDIA ShadowPlay HDR filenames, and adds a toolbar badge (**Alt+H**) to preview **BT.2390** or **Hable** SDR tone-mapping live.
+- **Smart capture audio mixer (`dfs-audio-mix.lua`):** Automatically mixes mono/stereo gameplay stems (Game + Mic/Discord) using a 48 kHz stereo `amix` graph while leaving multilingual dubs, 5.1+ surround films, and commentary tracks in normal single-track mode. Click the mixer badge or press **Alt+A** to solo or toggle individual stems.
+- **Right-side playlist drawer (`dfs-playlist.lua`):** Opening a file automatically queues sibling videos from the same folder (`autoload`). Press **P** (or click the playlist icon) to open a dark-slate playlist card on the right with instant type-to-filter, inline reorder/remove controls, and **\[** / **\]** quick-switching without dimming the video.
+- **In-player Trim & Share (`dfs-trim-share.lua`):** Mark **In** (`I`) and **Out** (`O`) on the timeline and press **Ctrl+S** to export **Native MP4**, **Web MP4** (up to 1080p60, 10 MiB target), or a **Lossless fast cut** in the background. With no marks set, either MP4 preset exports the whole clip. Exports save to `Videos\DFReel Shares` and copy the output file straight to the Windows clipboard.
+- **Borderless HUD & frame tools (`dfs-feedback.lua`, `dfs-quick-seek.lua`):** Controls stay hidden until you pause or hover near an edge, paired with fixed-size center playback/seek/volume badges, `thumbfast` seek previews, `-40s` instant-replay jumps (**G**), and SDR-mapped PNG frame capture (**Ctrl+C** / **S**).
 
 ## Shortcuts
 
 | Keys | Action |
-| --- | --- |
-| `Space`, `K`, click video | Play or pause |
-| `←` / `→`, `J` / `L` | Seek 5 or 10 seconds |
-| `Shift` + arrows, `Ctrl` + arrows | Seek 1 or 30 seconds |
-| `,` / `.`, `0`–`9` | Step forward or backward one frame, or seek to 0%–90% |
-| `↑` / `↓`, wheel, `M` | Change volume or mute |
-| `F` / `F11`, double-click | Toggle fullscreen |
-| `[` / `]`, `Page Up` / `Page Down` | Previous or next playlist item |
-| `P` | Open the playlist |
-| `Alt+A`, `Alt+H` | Cycle audio track mode or HDR mode |
-| `G`, `Shift+End` | Jump to 40 seconds before the end |
-| `I` / `O`, `\`, `\|` | Mark In or Out, clear range, toggle range loop |
-| `Ctrl+S` | Open Trim and Share |
-| `S`, `Ctrl+C` | Save an SDR PNG or copy the frame |
-| `Ctrl+Shift+C`, `Ctrl+Shift+R` | Copy path and timestamp, or reveal file |
-| `Ctrl+P`, `Tab` | Search keybinds or toggle playback stats |
-
-## Trim and Share
-
-Mark a range and choose native-resolution MP4, Web MP4, or lossless fast cut. With no marks, either MP4 preset exports the entire clip.
-MP4 exports use selected audio, stereo AAC, BT.2390 for HDR by default, and NVENC with an x264 fallback. Whole SDR H.264 clips can keep their original video stream.
-Web MP4 caps resolution and frame rate at 1080p60 and targets a 10 MiB file limit by default. Lossless cut retains the source streams and uses keyframe seeking, so its start can differ from the In mark.
-
-Exports save to `Videos\DFReel Shares` and copy the file to the Windows clipboard. Saved frames go to `Pictures\DFReel Frames`.
-Edit `portable_config/script-opts/dfs_share.conf` to change the export folder, file size cap, or clipboard behavior.
+| :--- | :--- |
+| `Space` / `K` / Left-click | Play or pause |
+| `F` / `F11` / Double-click | Toggle fullscreen (`Esc` exits fullscreen) |
+| `←` / `→` · `J` / `L` | Exact seek 5s · 10s (`Shift`+arrows: 1s, `Ctrl`+arrows: 30s) |
+| `,` / `.` · `0`–`9` | Step 1 frame forward / backward · Seek to 0%–90% |
+| `↑` / `↓` / Wheel · `M` | Adjust volume (up to 130%) · Mute |
+| `[` / `]` / `Page Up` / `Page Down` | Previous / next item in playlist |
+| `P` | Toggle right-side searchable playlist (`Ctrl+↑/↓` reorder, `Del` remove) |
+| `Alt+A` · `Alt+H` | Cycle audio track mix/solo · Cycle HDR / SDR preview mode |
+| `G` / `Shift+End` | Jump to 40s before end (instant-replay highlight) |
+| `I` / `O` · `\` · `\|` | Mark Trim In / Out · Clear marks · Loop marked range |
+| `Ctrl+S` | Open Trim & Share export menu |
+| `Ctrl+C` · `S` | Copy SDR-mapped frame to clipboard · Save PNG to `Pictures\DFReel Frames` |
+| `Ctrl+Shift+C` · `Ctrl+Shift+R` | Copy file path + timestamp · Reveal current file in Explorer |
+| `Right-click` · `Ctrl+P` · `Tab` | Context menu · Search all keybinds · Playback & HDR stats |
 
 ## Configuration
 
-Playback settings are in `portable_config/mpv.conf` and keybinds in `portable_config/input.conf`.
-`portable_config/script-opts/` holds uosc and DFReel settings. Restart mpv after edits.
-mpv reads the local `portable_config` directory. Thumbfast uses a short-lived thumbnail buffer in Windows Temp.
+All portable configuration lives under `portable_config/`:
+- `mpv.conf` & `input.conf` — core renderer, window behavior, and shortcuts.
+- `script-opts/dfs_*.conf` — defaults for HDR mode, capture audio heuristics, playlist scale/rows (`dfs_playlist.conf`), highlight offset, and Share output folder/size cap (`dfs_share.conf`).
 
-DFReel source is [MIT licensed](LICENSE). Downloaded dependencies retain their upstream licenses.
+## License
+
+DFReel configuration, Lua scripts, and setup scripts are released under the [MIT License](LICENSE). Downloaded runtime binaries and upstream scripts retain their respective licenses.

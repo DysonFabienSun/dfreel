@@ -18,6 +18,7 @@ local function render()
     local size = mp.get_property_native('osd-dimensions')
     if not size or size.w <= 0 or size.h <= 0
         or not mp.get_property_bool('idle-active')
+        or mp.get_property_bool('user-data/dfreel/playlist-open')
         or type(mp.get_property_native('user-data/uosc/menu/type')) == 'string'
         or mp.get_property_bool('user-data/mpv/console/open') then
         clear()
@@ -67,6 +68,7 @@ end
 
 mp.observe_property('idle-active', 'bool', update)
 mp.observe_property('osd-dimensions', 'native', render)
+mp.observe_property('user-data/dfreel/playlist-open', 'bool', render)
 mp.observe_property('user-data/uosc/menu/type', 'native', render)
 mp.observe_property('user-data/mpv/console/open', 'bool', render)
 mp.register_event('start-file', clear)
