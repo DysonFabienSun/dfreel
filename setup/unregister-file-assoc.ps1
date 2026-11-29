@@ -1,0 +1,40 @@
+[CmdletBinding(SupportsShouldProcess)]
+param()
+
+$ErrorActionPreference = 'Stop'
+$software = 'HKCU:\Software'
+$application = Join-Path $software 'DFReel'
+$registered = Join-Path $software 'RegisteredApplications'
+$classes = Join-Path $software 'Classes'
+$progId = 'DFReel.Video'
+$classKey = Join-Path $classes $progId
+$command = Join-Path $classKey 'shell\open\command'
+$player = Join-Path (Split-Path -Parent $PSScriptRoot) 'mpv.exe'
+$expectedCommand = '"{0}" -- "%1"' -f $player
+if ((Test-Path -LiteralPath $command) -and (Get-Item -LiteralPath $command).GetValue('') -ne $expectedCommand) {
+    throw 'A different DFReel installation owns this registration.'
+}
+if (!$PSCmdlet.ShouldProcess('Current user', 'Remove DFReel registration')) { return }
+
+$associations = Join-Path $application 'Capabilities\FileAssociations'
+if (Test-Path -LiteralPath $associations) {
+    $key = Get-Item -LiteralPath $associations
+    foreach ($extension in $key.GetValueNames()) {
+        if ($extension -match '^\.[a-z0-9]+$' -and $key.GetValue($extension) -eq $progId) {
+            Remove-ItemProperty -LiteralPath (Join-Path $classes "$extension\OpenWithProgids") -Name $progId -ErrorAction SilentlyContinue
+        }
+    }
+}
+Remove-ItemProperty -LiteralPath $registered -Name 'DFReel' -ErrorAction SilentlyContinue
+foreach ($key in $classKey, $application) {
+    if (Test-Path -LiteralPath $key) {
+        $resolved = (Resolve-Path -LiteralPath $key).ProviderPath
+        if ($resolved -notin 'HKEY_CURRENT_USER\Software\Classes\DFReel.Video', 'HKEY_CURRENT_USER\Software\DFReel') {
+            throw "Unexpected registration path: $resolved"
+        }
+        Remove-Item -LiteralPath $key -Recurse -Force
+    }
+}
+. (Join-Path $PSScriptRoot 'windows-associations.ps1')
+Update-WindowsAssociations
+Write-Host 'DFReel registration removed.'

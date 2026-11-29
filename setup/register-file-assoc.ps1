@@ -1,0 +1,41 @@
+[CmdletBinding(SupportsShouldProcess)]
+param()
+
+$ErrorActionPreference = 'Stop'
+$player = Join-Path (Split-Path -Parent $PSScriptRoot) 'mpv.exe'
+if (!(Test-Path -LiteralPath $player -PathType Leaf)) { throw 'Run setup-player.ps1 first.' }
+$software = 'HKCU:\Software'
+$registered = Join-Path $software 'RegisteredApplications'
+$classes = Join-Path $software 'Classes'
+$progId = 'DFReel.Video'
+$classKey = Join-Path $classes $progId
+$application = Join-Path $classKey 'Application'
+$capabilities = Join-Path $software 'DFReel\Capabilities'
+$associations = Join-Path $capabilities 'FileAssociations'
+$command = Join-Path $classes "$progId\shell\open\command"
+$icon = Join-Path $classes "$progId\DefaultIcon"
+$playerIcon = '"{0}",0' -f $player
+if (!$PSCmdlet.ShouldProcess('Current user', 'Register DFReel in Windows Default Apps and Open With')) { return }
+
+foreach ($key in $registered, $associations, $command, $icon, $application) {
+    if (!(Test-Path -LiteralPath $key)) { New-Item -Path $key -Force | Out-Null }
+}
+Set-Item -Path $classKey -Value 'DFReel'
+Set-Item -Path $command -Value ('"{0}" -- "%1"' -f $player)
+Set-Item -Path $icon -Value $playerIcon
+New-ItemProperty -Path $classKey -Name 'FriendlyAppName' -Value 'DFReel' -Force | Out-Null
+New-ItemProperty -Path $application -Name 'ApplicationName' -Value 'DFReel' -Force | Out-Null
+New-ItemProperty -Path $application -Name 'ApplicationIcon' -Value $playerIcon -Force | Out-Null
+New-ItemProperty -Path $capabilities -Name 'ApplicationName' -Value 'DFReel' -Force | Out-Null
+New-ItemProperty -Path $capabilities -Name 'ApplicationDescription' -Value 'Portable DFReel video player' -Force | Out-Null
+New-ItemProperty -Path $capabilities -Name 'ApplicationIcon' -Value $playerIcon -Force | Out-Null
+New-ItemProperty -Path $registered -Name 'DFReel' -Value 'Software\DFReel\Capabilities' -Force | Out-Null
+foreach ($extension in '.mp4', '.mkv', '.mov', '.webm', '.avi', '.m4v', '.ts', '.mts', '.m2ts', '.wmv', '.mpg', '.mpeg', '.flv') {
+    New-ItemProperty -Path $associations -Name $extension -Value $progId -Force | Out-Null
+    $openWith = Join-Path $classes "$extension\OpenWithProgids"
+    if (!(Test-Path -LiteralPath $openWith)) { New-Item -Path $openWith -Force | Out-Null }
+    New-ItemProperty -Path $openWith -Name $progId -Value '' -Force | Out-Null
+}
+. (Join-Path $PSScriptRoot 'windows-associations.ps1')
+Update-WindowsAssociations
+Write-Host 'DFReel is registered. Choose it in Windows Default Apps to change defaults.'

@@ -1,0 +1,50 @@
+{
+  "schema_version": 1,
+  "dependencies": [
+    {
+      "name": "mpv",
+      "url": "https://github.com/shinchiro/mpv-winbuild-cmake/releases/download/20261111/mpv-x86_64-v3-20261111-git-bcde6b93cc.7z",
+      "sha256": "804e18a59dc556c00dacac17e2aa4e6ed9aedd6dd985783b22b62efabaab141e",
+      "install": {
+        "mpv.exe": "mpv.exe",
+        "mpv.com": "mpv.com",
+        "d3dcompiler_43.dll": "d3dcompiler_43.dll"
+      }
+    },
+    {
+      "name": "ffmpeg",
+      "url": "https://github.com/DysonFabienSun/dfsorter/releases/download/dependencies-windows-x64-2026-11-06/ffmpeg-n9.0.2-17-g2a571b6068-win64-gpl-9.0.zip",
+      "sha256": "a0e45723c72141975f51d8666302e614711745f3102b704ca3f82c897a58d278",
+      "install": {
+        "ffmpeg-n9.0.2-17-g2a571b6068-win64-gpl-9.0/bin/ffmpeg.exe": "ffmpeg.exe",
+        "ffmpeg-n9.0.2-17-g2a571b6068-win64-gpl-9.0/bin/ffprobe.exe": "ffprobe.exe"
+      }
+    },
+    {
+      "name": "uosc",
+      "url": "https://github.com/tomasklaen/uosc/releases/download/5.13.0/uosc.zip",
+      "sha256": "4be9da3289285300fa374496c3f1bfd7bb20ac08e890d25bd5a06b28eebe4882",
+      "install": {
+        "scripts/uosc": "portable_config/scripts/uosc",
+        "fonts/uosc_icons.otf": "portable_config/fonts/uosc_icons.otf",
+        "fonts/uosc_textures.ttf": "portable_config/fonts/uosc_textures.ttf"
+      }
+    },
+    {
+      "name": "thumbfast",
+      "url": "https://raw.githubusercontent.com/po5/thumbfast/3b02f84d6f1fd2fd94110357e06b989883420a8c/thumbfast.lua",
+      "sha256": "6f695a6ca40e0e34be11f67d64f184be34aebd104747420b84bd6e0af7464212",
+      "install": {
+        "thumbfast.lua": "portable_config/scripts/thumbfast.lua"
+      }
+    },
+    {
+      "name": "autoload",
+      "url": "https://raw.githubusercontent.com/mpv-player/mpv/bcde6b93cca4d128d84e1a60d1a6db2cd81c889e/TOOLS/lua/autoload.lua",
+      "sha256": "5d2f5491edf1c9857932a4fd816413651d110345e7e57b5ad915f74fb4d516ca",
+      "install": {
+        "autoload.lua": "portable_config/scripts/autoload.lua"
+      }
+    }
+  ]
+}
