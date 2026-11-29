@@ -28,7 +28,7 @@ For Explorer integration, run `setup\register-file-assoc.ps1`, then choose DFRee
 
 - **HDR** uses the D3D11 swapchain and applies the limited-range override to matching NVIDIA HDR filenames. The HDR badge also exposes BT.2390, Hable, and manual input range.
 - **Capture audio** mixes eligible mono and stereo stems. The mixer menu offers solo and custom track selections. Language conflicts, surround tracks, and commentary flags keep automatic mixing off.
-- **Folder playback** fills the playlist with nearby videos in natural filename order. Press `p` to search the playlist or `Ctrl+O` to browse folders. The upstream autoload script can add up to 5,000 neighbors on either side when a file opens.
+- **Folder playback** fills the playlist with nearby videos in natural filename order. Press `P` or click the list icon near the bottom right to open the searchable playlist in the center of the player. Use `Ctrl+O` to browse folders. The upstream autoload script can add up to 5,000 neighbors on either side when a file opens.
 - **Frames and highlights** capture the current rendered frame as SDR and jump to 40 seconds before the end of an instant replay.
 
 The NVIDIA range policy, `amix` graph, and Share tone-mapping recipe come from [DFSorter](https://github.com/DysonFabienSun/dfsorter).
@@ -40,13 +40,14 @@ The NVIDIA range policy, `amix` graph, and Share tone-mapping recipe come from [
 | `Space`, `K`, click video | Play or pause |
 | `←` / `→`, `J` / `L` | Seek 5 or 10 seconds |
 | `Shift` + arrows, `Ctrl` + arrows | Seek 1 or 30 seconds |
-| `,` / `.`, `0`–`9` | Step a frame, or seek to 0%–90% |
+| `,` / `.`, `0`–`9` | Step forward or backward one frame, or seek to 0%–90% |
 | `↑` / `↓`, wheel, `M` | Change volume or mute |
 | `F` / `F11`, double-click | Toggle fullscreen |
-| `Page Up` / `Page Down`, `P` | Previous or next video, or open playlist |
+| `[` / `]`, `Page Up` / `Page Down` | Previous or next playlist item |
+| `P` | Open the playlist |
 | `Alt+A`, `Alt+H` | Cycle audio track mode or HDR mode |
 | `G`, `Shift+End` | Jump to 40 seconds before the end |
-| `[` / `]`, `\`, `\|` | Mark In or Out, clear range, toggle range loop |
+| `I` / `O`, `\`, `\|` | Mark In or Out, clear range, toggle range loop |
 | `Ctrl+S` | Open Trim and Share |
 | `S`, `Ctrl+C` | Save an SDR PNG or copy the frame |
 | `Ctrl+Shift+C`, `Ctrl+Shift+R` | Copy path and timestamp, or reveal file |

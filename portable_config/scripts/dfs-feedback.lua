@@ -15,9 +15,20 @@ local glyphs = {
     pause = 'm 5 4 l 9 4 9 20 5 20 5 4 m 15 4 l 19 4 19 20 15 20 15 4',
     rewind = 'm 11 5 l 2 12 11 19 11 5 m 21 5 l 12 12 21 19 21 5',
     forward = 'm 3 5 l 12 12 3 19 3 5 m 13 5 l 22 12 13 19 13 5',
+    previous = 'm 19 5 l 8 12 19 19 19 5 m 4 5 l 4 19',
+    next = 'm 5 5 l 16 12 5 19 5 5 m 20 5 l 20 19',
     volume = speaker,
     muted = speaker,
 }
+local mark_glyphs = {
+    ['mark-in'] = 'm 16 3 l 7 3 7 21 16 21 16 19 9 19 9 5 16 5',
+    ['mark-out'] = 'm 8 3 l 17 3 17 21 8 21 8 19 15 19 15 5 8 5',
+}
+
+local function is_playlist_feedback(icon)
+    return icon == 'previous' or icon == 'next'
+end
+
 local function alpha(opacity)
     return math.floor(255 * (1 - opacity) + 0.5)
 end
@@ -55,9 +66,11 @@ paint = function()
     local dpi = mp.get_property_number('display-hidpi-scale', 1)
     local x, y = w / 2, h / 2
     local gx, gy = x - 26 * dpi, y - 26 * dpi
+    local mark_glyph = mark_glyphs[active]
     local items = {
         shape(disc, x - 54 * dpi, y - 54 * dpi, dpi, '000000', opacity * 175/255),
-        stroke(glyphs[active], gx, gy, dpi, opacity),
+        mark_glyph and shape(mark_glyph, gx, gy, dpi * 52 / 24, 'F6F4F1', opacity)
+            or stroke(glyphs[active], gx, gy, dpi, opacity),
     }
     if readout then
         local cy = h / 5
@@ -105,10 +118,19 @@ end)
 mp.register_script_message('seek', function(direction)
     if direction == 'rewind' or direction == 'forward' then show(direction) end
 end)
+mp.register_script_message('mark', function(which)
+    if mark_glyphs[which] then show(which) end
+end)
+mp.register_script_message('playlist', function(direction)
+    if is_playlist_feedback(direction) then show(direction) end
+end)
 
 mp.observe_property('pause', 'bool', update_button)
 mp.observe_property('idle-active', 'bool', update_button)
 mp.observe_property('osd-dimensions', 'native', function() paint() end)
 mp.register_event('file-loaded', update_button)
-mp.register_event('end-file', clear)
+mp.register_event('end-file', function()
+    -- Bracket feedback can finish fading across the playlist transition.
+    if not is_playlist_feedback(active) then clear() end
+end)
 mp.add_timeout(0.15, update_button)

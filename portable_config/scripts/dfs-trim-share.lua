@@ -35,7 +35,7 @@ local function mark(which)
     if which == 'In' then mark_in = time else mark_out = time end
     looping = looping and valid_range()
     update_marks()
-    mp.osd_message(which .. ' · ' .. time_label(time))
+    mp.commandv('script-message-to', 'dfs_feedback', 'mark', 'mark-' .. which:lower())
 end
 
 mp.add_key_binding(nil, 'mark-in', function() mark('In') end)
