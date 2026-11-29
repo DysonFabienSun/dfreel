@@ -30,7 +30,10 @@ local pending
 mp.add_key_binding(nil, 'video-click', function()
     if pending then pending:kill() end
     local delay = mp.get_property_number('options/input-doubleclick-time', 250) / 1000
-    pending = mp.add_timeout(delay, function() mp.commandv('cycle', 'pause'); pending = nil end)
+    pending = mp.add_timeout(delay, function()
+        mp.commandv('script-binding', 'dfs_feedback/toggle-pause')
+        pending = nil
+    end)
 end)
 mp.add_key_binding(nil, 'video-double-click', function()
     if pending then pending:kill(); pending = nil end
