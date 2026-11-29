@@ -15,8 +15,8 @@ local glyphs = {
     pause = 'm 5 4 l 9 4 9 20 5 20 5 4 m 15 4 l 19 4 19 20 15 20 15 4',
     rewind = 'm 11 5 l 2 12 11 19 11 5 m 21 5 l 12 12 21 19 21 5',
     forward = 'm 3 5 l 12 12 3 19 3 5 m 13 5 l 22 12 13 19 13 5',
-    previous = 'm 19 5 l 8 12 19 19 19 5 m 4 5 l 4 19',
-    next = 'm 5 5 l 16 12 5 19 5 5 m 20 5 l 20 19',
+    previous = 'm 19 5 l 8 12 19 19 19 5',
+    next = 'm 5 5 l 16 12 5 19 5 5',
     volume = speaker,
     muted = speaker,
 }
@@ -24,10 +24,10 @@ local mark_glyphs = {
     ['mark-in'] = 'm 16 3 l 7 3 7 21 16 21 16 19 9 19 9 5 16 5',
     ['mark-out'] = 'm 8 3 l 17 3 17 21 8 21 8 19 15 19 15 5 8 5',
 }
-
-local function is_playlist_feedback(icon)
-    return icon == 'previous' or icon == 'next'
-end
+local playlist_bars = {
+    previous = 'm 4 5 l 4 19',
+    next = 'm 20 5 l 20 19',
+}
 
 local function alpha(opacity)
     return math.floor(255 * (1 - opacity) + 0.5)
@@ -40,8 +40,8 @@ local function shape(path, x, y, scale, color, opacity, border)
         x, y, 100 * scale, 100 * scale, border or 0, color, color, fill, alpha(opacity), path)
 end
 
-local function stroke(path, x, y, dpi, opacity)
-    return shape(path, x, y, dpi * 52 / 24, 'F6F4F1', opacity, 1.8 * dpi)
+local function stroke(path, x, y, dpi, opacity, width)
+    return shape(path, x, y, dpi * 52 / 24, 'F6F4F1', opacity, (width or 1.8) * dpi)
 end
 
 local timer = mp.add_periodic_timer(1/30, function() paint() end)
@@ -72,6 +72,10 @@ paint = function()
         mark_glyph and shape(mark_glyph, gx, gy, dpi * 52 / 24, 'F6F4F1', opacity)
             or stroke(glyphs[active], gx, gy, dpi, opacity),
     }
+    if playlist_bars[active] then
+        -- ASS outlines an open line on both sides and a closed triangle on its outer edge.
+        items[#items+1] = stroke(playlist_bars[active], gx, gy, dpi, opacity, 0.9)
+    end
     if readout then
         local cy = h / 5
         items[#items+1] = shape('m 0 0 l 88 0 88 42 0 42', x - 44 * dpi, cy - 21 * dpi,
@@ -122,7 +126,7 @@ mp.register_script_message('mark', function(which)
     if mark_glyphs[which] then show(which) end
 end)
 mp.register_script_message('playlist', function(direction)
-    if is_playlist_feedback(direction) then show(direction) end
+    if playlist_bars[direction] then show(direction) end
 end)
 
 mp.observe_property('pause', 'bool', update_button)
@@ -131,6 +135,6 @@ mp.observe_property('osd-dimensions', 'native', function() paint() end)
 mp.register_event('file-loaded', update_button)
 mp.register_event('end-file', function()
     -- Bracket feedback can finish fading across the playlist transition.
-    if not is_playlist_feedback(active) then clear() end
+    if not playlist_bars[active] then clear() end
 end)
 mp.add_timeout(0.15, update_button)
