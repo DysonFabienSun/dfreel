@@ -1,5 +1,7 @@
 # DFReel
 
+<img src="assets/dfreel.svg" alt="DFReel icon" width="72">
+
 **Portable Windows 11 `mpv` setup for everyday video playback and raw gameplay captures.** DFReel pairs a clean borderless `uosc` interface with native D3D11 HDR passthrough, automatic multi-track capture audio mixing, a right-side folder playlist drawer, and quick in-player clip sharing.
 
 ![DFReel showing an HDR clip in SDR preview with seek thumbnail and trim markers](assets/playback.png)

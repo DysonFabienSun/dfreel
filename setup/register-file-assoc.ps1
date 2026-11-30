@@ -2,8 +2,11 @@
 param()
 
 $ErrorActionPreference = 'Stop'
-$player = Join-Path (Split-Path -Parent $PSScriptRoot) 'mpv.exe'
+$root = Split-Path -Parent $PSScriptRoot
+$player = Join-Path $root 'mpv.exe'
+$iconFile = Join-Path $root 'assets\dfreel.ico'
 if (!(Test-Path -LiteralPath $player -PathType Leaf)) { throw 'Run setup-player.ps1 first.' }
+if (!(Test-Path -LiteralPath $iconFile -PathType Leaf)) { throw "Missing icon file: $iconFile" }
 $software = 'HKCU:\Software'
 $registered = Join-Path $software 'RegisteredApplications'
 $classes = Join-Path $software 'Classes'
@@ -14,7 +17,7 @@ $capabilities = Join-Path $software 'DFReel\Capabilities'
 $associations = Join-Path $capabilities 'FileAssociations'
 $command = Join-Path $classes "$progId\shell\open\command"
 $icon = Join-Path $classes "$progId\DefaultIcon"
-$playerIcon = '"{0}",0' -f $player
+$playerIcon = '"{0}",0' -f $iconFile
 if (!$PSCmdlet.ShouldProcess('Current user', 'Register DFReel in Windows Default Apps and Open With')) { return }
 
 foreach ($key in $registered, $associations, $command, $icon, $application) {
