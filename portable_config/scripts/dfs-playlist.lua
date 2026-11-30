@@ -19,6 +19,25 @@ local overlay = mp.create_osd_overlay('ass-events')
 -- The drawer can overlap uosc's playback controls in a short window.
 overlay.z = 2100
 
+local tooltip_measure = mp.create_osd_overlay('ass-events')
+tooltip_measure.hidden, tooltip_measure.compute_bounds = true, true
+local tooltip_widths = {}
+local tooltip_style = '{\\fnSegoe UI\\fs%d\\bord0\\shad0\\q2}'
+
+local function measure_tooltip(label, font, w, h)
+    local key = font .. ':' .. label
+    if tooltip_widths[key] then return tooltip_widths[key] end
+
+    tooltip_measure.res_x, tooltip_measure.res_y = w, h
+    tooltip_measure.data = [[{\an7\pos(0,0)}]] .. string.format(tooltip_style, font) .. label
+    local bounds = tooltip_measure:update()
+    if bounds and bounds.x0 and bounds.x1 and bounds.x1 < w and bounds.x1 > bounds.x0 then
+        tooltip_widths[key] = bounds.x1 - bounds.x0
+        return tooltip_widths[key]
+    end
+    return #label * font / 2
+end
+
 local function bgr(hex)
     return hex:sub(5, 6) .. hex:sub(3, 4) .. hex:sub(1, 2)
 end
@@ -602,14 +621,20 @@ render = function()
     )
 
     if tooltip then
-        local tip_w = math.min((#tooltip * 7 + 20) * dpi, panel_w - 2 * pad)
+        local tip_font = math.floor(16 * dpi + 0.5)
+        local tip_h = 28 * dpi
+        local text_w = measure_tooltip(tooltip, tip_font, w, h)
+        local tip_padding = 12 * dpi
+        local tip_w = math.min(text_w + tip_padding, math.max(1, panel_w - 2 * pad))
+        local text_scale = math.min(100, math.max(1, tip_w - tip_padding) / text_w * 100)
         local tip_x = math.max(x0 + pad, math.min(tooltip_x - tip_w / 2, x1 - pad - tip_w))
         local tip_y = buttons_y1 + 4 * dpi
-        fill_rect(lines, tip_x, tip_y, tip_x + tip_w, tip_y + 24 * dpi, row_radius,
+        fill_rect(lines, tip_x, tip_y, tip_x + tip_w, tip_y + tip_h, row_radius,
             PALETTE.search_bg, 1, dpi, PALETTE.border, 1)
         lines[#lines + 1] = string.format(
-            '{\\an5\\pos(%.1f,%.1f)\\fnSegoe UI\\fs%d\\bord0\\shad0\\1c&H%s&}%s',
-            tip_x + tip_w / 2, tip_y + 12 * dpi, font_tiny, PALETTE.text_hi, tooltip
+            '{\\an5\\pos(%.1f,%.1f)\\fscx%.2f\\1c&H%s&}%s%s',
+            tip_x + tip_w / 2, tip_y + tip_h / 2, text_scale, PALETTE.text_hi,
+            string.format(tooltip_style, tip_font), tooltip
         )
     end
 
