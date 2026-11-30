@@ -28,6 +28,8 @@ To add **DFReel** to Windows *Open with* and *Default apps* for video and audio 
 # Remove later with: .\setup\unregister-file-assoc.ps1
 ```
 
+Files opened through this registration reuse the DFReel window. Opening a clip already in the playlist selects it in place and keeps the playlist order. Opening a file outside the playlist builds a new queue around that file. If DFReel is the default player, choose **Open in new DFReel window** in Explorer's extended context menu for a separate window. You can also run `DFReel.exe --new-window "path\to\clip.mp4"`.
+
 ## What's Custom Here
 
 The NVIDIA HDR range policy, `amix` filter graph, fixed-size HUD feedback badges, dark-slate playlist styling, and BT.2390 Share pipeline are adapted from [DFSorter](https://github.com/DysonFabienSun/dfsorter):

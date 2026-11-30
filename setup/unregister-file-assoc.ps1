@@ -2,6 +2,7 @@
 param()
 
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'windows-associations.ps1')
 $software = 'HKCU:\Software'
 $application = Join-Path $software 'DFReel'
 $registered = Join-Path $software 'RegisteredApplications'
@@ -9,9 +10,10 @@ $classes = Join-Path $software 'Classes'
 $progId = 'DFReel.Video'
 $classKey = Join-Path $classes $progId
 $command = Join-Path $classKey 'shell\open\command'
-$player = Join-Path (Split-Path -Parent $PSScriptRoot) 'mpv.exe'
-$expectedCommand = '"{0}" -- "%1"' -f $player
-if ((Test-Path -LiteralPath $command) -and (Get-Item -LiteralPath $command).GetValue('') -ne $expectedCommand) {
+$root = Split-Path -Parent $PSScriptRoot
+$player = Join-Path $root 'mpv.exe'
+$expectedCommands = (Get-DFReelOpenCommand $root), ('"{0}" -- "%1"' -f $player)
+if ((Test-Path -LiteralPath $command) -and (Get-Item -LiteralPath $command).GetValue('') -notin $expectedCommands) {
     throw 'A different DFReel installation owns this registration.'
 }
 if (!$PSCmdlet.ShouldProcess('Current user', 'Remove DFReel registration')) { return }
@@ -35,6 +37,5 @@ foreach ($key in $classKey, $application) {
         Remove-Item -LiteralPath $key -Recurse -Force
     }
 }
-. (Join-Path $PSScriptRoot 'windows-associations.ps1')
 Update-WindowsAssociations
 Write-Host 'DFReel registration removed.'

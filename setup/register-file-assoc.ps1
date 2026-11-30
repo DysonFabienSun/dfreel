@@ -2,6 +2,7 @@
 param()
 
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'windows-associations.ps1')
 $root = Split-Path -Parent $PSScriptRoot
 $player = Join-Path $root 'mpv.exe'
 $iconFile = Join-Path $root 'assets\dfreel.ico'
@@ -16,15 +17,20 @@ $application = Join-Path $classKey 'Application'
 $capabilities = Join-Path $software 'DFReel\Capabilities'
 $associations = Join-Path $capabilities 'FileAssociations'
 $command = Join-Path $classes "$progId\shell\open\command"
+$newWindowVerb = Join-Path $classKey 'shell\DFReelNewWindow'
+$newWindowCommand = Join-Path $newWindowVerb 'command'
 $icon = Join-Path $classes "$progId\DefaultIcon"
 $playerIcon = '"{0}",0' -f $iconFile
 if (!$PSCmdlet.ShouldProcess('Current user', 'Register DFReel in Windows Default Apps and Open With')) { return }
+Build-DFReelLauncher $root
 
-foreach ($key in $registered, $associations, $command, $icon, $application) {
+foreach ($key in $registered, $associations, $command, $newWindowCommand, $icon, $application) {
     if (!(Test-Path -LiteralPath $key)) { New-Item -Path $key -Force | Out-Null }
 }
 Set-Item -Path $classKey -Value 'DFReel'
-Set-Item -Path $command -Value ('"{0}" -- "%1"' -f $player)
+Set-Item -Path $command -Value (Get-DFReelOpenCommand $root)
+Set-Item -Path $newWindowVerb -Value 'Open in new DFReel window'
+Set-Item -Path $newWindowCommand -Value ('"{0}" --new-window "%1"' -f (Join-Path $root 'DFReel.exe'))
 Set-Item -Path $icon -Value $playerIcon
 New-ItemProperty -Path $classKey -Name 'FriendlyAppName' -Value 'DFReel' -Force | Out-Null
 New-ItemProperty -Path $application -Name 'ApplicationName' -Value 'DFReel' -Force | Out-Null
@@ -42,6 +48,5 @@ foreach ($extension in $videoExtensions + $audioExtensions) {
     if (!(Test-Path -LiteralPath $openWith)) { New-Item -Path $openWith -Force | Out-Null }
     New-ItemProperty -Path $openWith -Name $progId -Value '' -Force | Out-Null
 }
-. (Join-Path $PSScriptRoot 'windows-associations.ps1')
 Update-WindowsAssociations
 Write-Host 'DFReel is registered. Choose it in Windows Default Apps to change defaults.'
