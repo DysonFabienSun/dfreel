@@ -2,7 +2,7 @@ local mp = require 'mp'
 local common = dofile(mp.find_config_file('script-modules/dfs_common.lua'))
 
 -- Match DFSorter's fullscreen badge in logical pixels.
-local hold, fade = 0.330, 0.150
+local hold, short_fade = 0.330, 0.150
 local overlay = mp.create_osd_overlay('ass-events')
 overlay.z = 1000
 local active, readout, started
@@ -59,7 +59,7 @@ end
 paint = function()
     if not active then return end
     local elapsed = mp.get_time() - started
-    local opacity = 1 - math.max(0, elapsed - hold) / fade
+    local opacity = 1 - math.max(0, elapsed - hold) / short_fade
     if opacity <= 0 then clear(); return end
     local w, h = mp.get_osd_size()
     if w <= 0 or h <= 0 then return end
