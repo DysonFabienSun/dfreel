@@ -2,6 +2,7 @@ local mp = require 'mp'
 local assdraw = require 'mp.assdraw'
 local utils = require 'mp.utils'
 local common = dofile(mp.find_config_file('script-modules/dfs_common.lua'))
+local media = dofile(mp.find_config_file('script-modules/dfs_playlist_media.lua'))
 
 local options = {
     width = 480,
@@ -10,6 +11,7 @@ local options = {
     scale = 1.0,
     scale_fullscreen = 1.25,
     close_on_select = true,
+    show_extensions = true,
 }
 require('mp.options').read_options(options, 'dfs_playlist')
 
@@ -42,8 +44,17 @@ local PALETTE = {
     scroll_thb  = bgr('44505D'),
 }
 
+local AUDIO_PALETTE = {
+    panel = bgr('201D28'),
+    active_bg = bgr('332946'),
+    active_hov = bgr('403258'),
+    border_hi = bgr('8974B3'),
+    accent = bgr('C0A8EE'),
+}
+
 local state = {
     open = false,
+    show_extensions = options.show_extensions,
     query = '',
     items = {},          -- filtered items: {pos=0-based, title=..., ext=..., raw=..., current=bool}
     total = 0,
@@ -52,7 +63,7 @@ local state = {
     scroll = 0,          -- 0-based top visible item offset
     hover_row = nil,     -- 1-based index in state.items
     hover_action = nil,  -- 'up' | 'down' | 'remove' | nil on hover_row
-    hover_close = false,
+    hover_header = nil,
     geom = nil,          -- cached panel geometry in OSD pixels
     binds = {},
 }
@@ -113,9 +124,11 @@ local function clean_entry(entry, index)
         raw = filename:gsub('^.*[\\/]', '')
         if raw == '' then raw = 'Item ' .. index end
     end
-    local stem, ext = raw:match('^(.+)%.([%w]+)$')
-    if stem and #ext <= 5 then
-        return stem, ext:upper(), raw
+    local ext = filename:match('%.([%w]+)$')
+    if ext and #ext <= 5 then
+        local stem, suffix = raw:match('^(.+)%.([%w]+)$')
+        if suffix and suffix:lower() == ext:lower() then raw = stem end
+        return raw, ext:upper(), raw .. '.' .. ext
     end
     return raw, '', raw
 end
@@ -200,11 +213,15 @@ end
 
 local function update_button()
     local count = mp.get_property_number('playlist-count', 0)
+    local badge = count > 1 and tostring(count) or nil
+    if badge and count < 10 then
+        -- Narrow no-break spaces give single digits a rounder badge.
+        badge = '\226\128\175' .. badge .. '\226\128\175'
+    end
     common.button('dfs-playlist', {
         icon = 'playlist_play',
-        badge = count > 1 and tostring(count) or nil,
         active = state.open,
-        tooltip = 'Playlist (P)',
+        badge = badge,
         command = common.binding('toggle'),
     })
 end
@@ -215,8 +232,11 @@ local function hit_test(mx, my)
     if mx < g.x0 or mx > g.x1 or my < g.y0 or my > g.y1 then
         return 'outside'
     end
-    if mx >= g.close_x0 and mx <= g.close_x1 and my >= g.close_y0 and my <= g.close_y1 then
-        return 'close'
+    if my >= g.close_y0 and my <= g.close_y1 then
+        if mx >= g.close_x0 and mx <= g.close_x1 then return 'close' end
+        if mx >= g.ext_x0 and mx <= g.ext_x1 then return 'extensions' end
+        if mx >= g.audio_x0 and mx <= g.audio_x1 then return 'audio' end
+        if state.total > 1 and mx >= g.reverse_x0 and mx <= g.reverse_x1 then return 'reverse' end
     end
     if my >= g.list_y0 and my <= g.list_y1 and #state.items > 0 then
         local rel = math.floor((my - g.list_y0) / g.row_step)
@@ -244,12 +264,12 @@ end
 local function update_hover()
     if not state.open then return end
     local pos = mp.get_property_native('mouse-pos')
-    local prev_row, prev_act, prev_close = state.hover_row, state.hover_action, state.hover_close
-    state.hover_row, state.hover_action, state.hover_close = nil, nil, false
+    local prev_row, prev_act, prev_header = state.hover_row, state.hover_action, state.hover_header
+    state.hover_row, state.hover_action, state.hover_header = nil, nil, nil
     if pos and pos.hover ~= false and pos.x and pos.y then
         local zone, idx = hit_test(pos.x, pos.y)
-        if zone == 'close' then
-            state.hover_close = true
+        if zone == 'close' or zone == 'audio' or zone == 'reverse' or zone == 'extensions' then
+            state.hover_header = zone
         elseif zone == 'up' or zone == 'down' or zone == 'remove' then
             state.hover_row = idx
             state.hover_action = zone
@@ -257,7 +277,7 @@ local function update_hover()
             state.hover_row = idx
         end
     end
-    if prev_row ~= state.hover_row or prev_act ~= state.hover_action or prev_close ~= state.hover_close then
+    if prev_row ~= state.hover_row or prev_act ~= state.hover_action or prev_header ~= state.hover_header then
         render()
     end
 end
@@ -280,7 +300,11 @@ render = function()
     local row_gap = math.max(1, math.floor(2 * dpi + 0.5))
     local row_step = row_h + row_gap
 
-    local header_h = math.floor(52 * dpi + 0.5)
+    local title_h = math.floor(52 * dpi + 0.5)
+    local wrap_header = panel_w < 410 * dpi
+    local button_dpi = math.min(dpi, panel_w / 320)
+    local button_size = math.floor(28 * button_dpi + 0.5)
+    local header_h = title_h + (wrap_header and button_size + pad or 0)
     local search_h = math.floor(38 * dpi + 0.5)
     local footer_h = math.floor(32 * dpi + 0.5)
     local top_block = header_h + search_h + pad
@@ -302,11 +326,17 @@ render = function()
 
     local list_y0 = y0 + top_block
     local list_y1 = list_y0 + list_h
-    local close_size = math.floor(28 * dpi + 0.5)
     local close_x1 = x1 - pad
-    local close_x0 = close_x1 - close_size
-    local close_y0 = y0 + math.floor((header_h - close_size) / 2)
-    local close_y1 = close_y0 + close_size
+    local close_x0 = close_x1 - button_size
+    local close_y0 = y0 + (wrap_header and title_h or math.floor((title_h - button_size) / 2))
+    local close_y1 = close_y0 + button_size
+    local button_gap = math.floor(6 * button_dpi)
+    local ext_x1 = close_x0 - button_gap
+    local ext_x0 = ext_x1 - math.floor(100 * button_dpi)
+    local audio_x1 = ext_x0 - button_gap
+    local audio_x0 = audio_x1 - math.floor(110 * button_dpi)
+    local reverse_x1 = audio_x0 - button_gap
+    local reverse_x0 = reverse_x1 - button_size
     local scroll_reserve = (#state.items > max_fit) and math.floor(8 * dpi + 0.5) or 0
     local row_x0 = x0 + pad
     local row_x1 = x1 - pad - scroll_reserve
@@ -328,6 +358,9 @@ render = function()
         list_y0 = list_y0, list_y1 = list_y1,
         row_h = row_h, row_step = row_step, visible_rows = max_fit,
         close_x0 = close_x0, close_y0 = close_y0, close_x1 = close_x1, close_y1 = close_y1,
+        audio_x0 = audio_x0, audio_x1 = audio_x1,
+        ext_x0 = ext_x0, ext_x1 = ext_x1,
+        reverse_x0 = reverse_x0, reverse_x1 = reverse_x1,
         can_reorder = can_reorder,
         act_s = act_s,
         actions_start_x = actions_start_x,
@@ -343,13 +376,16 @@ render = function()
     local font_row = math.floor(19 * dpi + 0.5)
     local font_small = math.floor(16 * dpi + 0.5)
     local font_tiny = math.floor(14 * dpi + 0.5)
+    local icon_fs = math.floor(18 * dpi + 0.5)
+    local audio_on = media.enabled()
+    local theme = audio_on and AUDIO_PALETTE or PALETTE
 
     -- Soft drop backdrop + main dark-slate panel
     fill_rect(lines, x0 - 1, y0 - 1, x1 + 1, y1 + 1, radius + 1, '000000', 0.28)
-    fill_rect(lines, x0, y0, x1, y1, radius, PALETTE.panel, 0.94, 1 * dpi, PALETTE.border, 0.95)
+    fill_rect(lines, x0, y0, x1, y1, radius, theme.panel, 0.94, 1 * dpi, PALETTE.border, 0.95)
 
     -- Header title + count/folder subtitle
-    local head_cy = y0 + header_h / 2
+    local head_cy = y0 + title_h / 2
     local count_text = state.query ~= ''
         and string.format('%d / %d', #state.items, state.total)
         or string.format('%d %s', state.total, state.total == 1 and 'item' or 'items')
@@ -357,22 +393,54 @@ render = function()
         count_text = count_text .. '  ·  ' .. state.folder
     end
 
-    local title_clip = string.format('\\clip(%d,%d,%d,%d)', x0 + pad, y0, close_x0 - math.floor(6 * dpi), y0 + header_h)
+    local title_right = wrap_header and x1 - pad or reverse_x0 - math.floor(8 * dpi)
+    local title_clip = string.format('\\clip(%d,%d,%d,%d)', x0 + pad, y0, title_right, y0 + title_h)
     lines[#lines + 1] = string.format(
         '{\\an4\\pos(%.1f,%.1f)\\fnSegoe UI Semibold\\fs%d\\bord0\\shad0\\1c&H%s&%s}Playlist{\\fnSegoe UI\\fs%d\\1c&H%s&}   %s',
         x0 + pad + 2 * dpi, head_cy, font_title, PALETTE.text_hi, title_clip,
         font_small, PALETTE.text_sec, ass_escape(count_text)
     )
 
+    local button_cy = (close_y0 + close_y1) / 2
+    local header_icon_fs = math.floor(18 * button_dpi + 0.5)
+    local header_font_fs = math.floor(14 * button_dpi + 0.5)
+    fill_rect(lines, reverse_x0, close_y0, reverse_x1, close_y1, row_radius,
+        state.hover_header == 'reverse' and PALETTE.hover or PALETTE.search_bg, 0.95, dpi, PALETTE.border, 0.85)
+    lines[#lines + 1] = string.format(
+        '{\\an5\\pos(%.1f,%.1f)\\fnMaterialIconsRound-Regular\\fs%d\\bord0\\shad0\\1c&H%s&}swap_vert',
+        (reverse_x0 + reverse_x1) / 2, button_cy, header_icon_fs,
+        state.total > 1 and PALETTE.text_sec or PALETTE.text_muted
+    )
+
+    local function draw_checkbox(x_start, x_end, label, checked, zone)
+        local tinted = zone == 'audio' and checked
+        local hovered = state.hover_header == zone
+        local bg = hovered and (tinted and theme.active_hov or PALETTE.hover)
+            or (tinted and theme.active_bg or PALETTE.search_bg)
+        local color = tinted and theme.accent or PALETTE.text_sec
+        fill_rect(lines, x_start, close_y0, x_end, close_y1, row_radius,
+            bg, 0.95, button_dpi, tinted and theme.border_hi or PALETTE.border, 0.85)
+        lines[#lines + 1] = string.format(
+            '{\\an5\\pos(%.1f,%.1f)\\fnMaterialIconsRound-Regular\\fs%d\\bord0\\shad0\\1c&H%s&}%s',
+            x_start + 16 * button_dpi, button_cy, header_icon_fs, color,
+            checked and 'check_box' or 'check_box_outline_blank'
+        )
+        lines[#lines + 1] = string.format(
+            '{\\an4\\pos(%.1f,%.1f)\\fnSegoe UI Semibold\\fs%d\\bord0\\shad0\\1c&H%s&}%s',
+            x_start + 30 * button_dpi, button_cy, header_font_fs, color, label
+        )
+    end
+    draw_checkbox(audio_x0, audio_x1, 'Folder audio', audio_on, 'audio')
+    draw_checkbox(ext_x0, ext_x1, 'Extensions', state.show_extensions, 'extensions')
+
     -- Header close button
-    if state.hover_close then
+    if state.hover_header == 'close' then
         fill_rect(lines, close_x0, close_y0, close_x1, close_y1, math.floor(5 * dpi), PALETTE.hover, 0.95)
     end
-    local icon_fs = math.floor(18 * dpi + 0.5)
     lines[#lines + 1] = string.format(
         '{\\an5\\pos(%.1f,%.1f)\\fnMaterialIconsRound-Regular\\fs%d\\bord0\\shad0\\1c&H%s&\\1a&H%s&}close',
-        (close_x0 + close_x1) / 2, (close_y0 + close_y1) / 2, icon_fs,
-        state.hover_close and PALETTE.text_hi or PALETTE.text_sec, alpha_hex(0.92)
+        (close_x0 + close_x1) / 2, button_cy, header_icon_fs,
+        state.hover_header == 'close' and PALETTE.text_hi or PALETTE.text_sec, alpha_hex(0.92)
     )
 
     -- Search input bar
@@ -382,7 +450,7 @@ render = function()
     fill_rect(
         lines, sx0, sy0, sx1, sy1, row_radius,
         PALETTE.search_bg, 0.92,
-        1 * dpi, has_query and PALETTE.border_hi or PALETTE.divider, 0.95
+        1 * dpi, has_query and theme.border_hi or PALETTE.divider, 0.95
     )
     local scy = (sy0 + sy1) / 2
     local s_clip = string.format('\\clip(%d,%d,%d,%d)', sx0 + math.floor(10 * dpi), sy0, sx1 - math.floor(10 * dpi), sy1)
@@ -390,7 +458,7 @@ render = function()
         lines[#lines + 1] = string.format(
             '{\\an4\\pos(%.1f,%.1f)\\fnSegoe UI\\fs%d\\bord0\\shad0\\1c&H%s&%s}%s{\\1c&H%s&}|',
             sx0 + 10 * dpi, scy, font_small, PALETTE.text_hi, s_clip,
-            ass_escape(state.query), PALETTE.accent
+            ass_escape(state.query), theme.accent
         )
     else
         lines[#lines + 1] = string.format(
@@ -422,15 +490,15 @@ render = function()
             if is_cur then
                 fill_rect(
                     lines, row_x0, ry0, row_x1, ry1, row_radius,
-                    (is_hov or is_sel) and PALETTE.active_hov or PALETTE.active_bg, 0.95,
-                    is_sel and (1 * dpi) or 0, PALETTE.border_hi, 0.65
+                    (is_hov or is_sel) and theme.active_hov or theme.active_bg, 0.95,
+                    is_sel and (1 * dpi) or 0, theme.border_hi, 0.65
                 )
-                -- Cyan left accent bar (DFSorter active selection cue)
+                -- Left accent bar for the active entry.
                 local bar_pad = math.floor(7 * dpi + 0.5)
                 fill_rect(
                     lines, row_x0 + math.floor(3 * dpi), ry0 + bar_pad,
                     row_x0 + math.floor(6 * dpi), ry1 - bar_pad,
-                    1.5 * dpi, PALETTE.accent, 1.0
+                    1.5 * dpi, theme.accent, 1.0
                 )
             elseif is_hov or is_sel then
                 fill_rect(
@@ -452,7 +520,7 @@ render = function()
                 tri:draw_stop()
                 lines[#lines + 1] = string.format(
                     '{\\an7\\pos(0,0)\\bord0\\shad0\\1c&H%s&\\1a&H00&\\p1}%s',
-                    PALETTE.accent, tri.text
+                    theme.accent, tri.text
                 )
             else
                 lines[#lines + 1] = string.format(
@@ -492,12 +560,12 @@ render = function()
                 end
                 draw_action(rem_x0, rem_x1, 'close', 'remove', true)
                 right_limit = actions_start_x - math.floor(8 * dpi)
-            elseif item.ext ~= '' then
+            elseif state.show_extensions and item.ext ~= '' then
                 local ext_w = math.floor((#item.ext * 8.5 + 10) * dpi)
                 lines[#lines + 1] = string.format(
                     '{\\an6\\pos(%.1f,%.1f)\\fnSegoe UI Semibold\\fs%d\\bord0\\shad0\\1c&H%s&}%s',
                     right_limit, rcy, font_tiny,
-                    is_cur and PALETTE.accent or PALETTE.text_muted,
+                    is_cur and theme.accent or PALETTE.text_muted,
                     ass_escape(item.ext)
                 )
                 right_limit = right_limit - ext_w
@@ -590,6 +658,16 @@ local function move_selected(delta)
     move_index(state.cursor, delta)
 end
 
+local function reverse_playlist()
+    local last = mp.get_property_number('playlist-count', 0) - 1
+    -- Move each remaining tail entry into the next position at the front.
+    for destination = 0, last - 1 do
+        if not mp.commandv('playlist-move', last, destination) then break end
+    end
+    rebuild_items()
+    render()
+end
+
 local function bind_key(key, name, fn, flags)
     local id = 'dfs_pl_' .. name
     state.binds[#state.binds + 1] = id
@@ -677,6 +755,15 @@ local function install_binds()
         local zone, idx = hit_test(pos.x, pos.y)
         if zone == 'outside' or zone == 'close' then
             close_drawer()
+        elseif zone == 'reverse' then
+            reverse_playlist()
+        elseif zone == 'extensions' then
+            state.show_extensions = not state.show_extensions
+            render()
+        elseif zone == 'audio' then
+            media.toggle()
+            rebuild_items()
+            render()
         elseif zone == 'up' then
             move_index(idx, -1)
         elseif zone == 'down' then
@@ -685,7 +772,7 @@ local function install_binds()
             remove_index(idx)
         elseif zone == 'row' then
             state.cursor = idx
-            play_index(idx, false)
+            play_index(idx, true)
         end
     end, {complex = true})
     bind_key('Alt+MBTN_LEFT', 'alt_click', function(info)
@@ -725,7 +812,7 @@ open_drawer = function()
     mp.commandv('script-message-to', 'uosc', 'disable-elements', 'dfs-playlist', 'volume,top_bar')
     state.open = true
     state.query = ''
-    state.hover_row, state.hover_action, state.hover_close = nil, nil, false
+    state.hover_row, state.hover_action, state.hover_header = nil, nil, nil
     rebuild_items()
     install_binds()
     update_button()
@@ -739,7 +826,7 @@ close_drawer = function()
     state.open = false
     state.query = ''
     state.geom = nil
-    state.hover_row, state.hover_action, state.hover_close = nil, nil, false
+    state.hover_row, state.hover_action, state.hover_header = nil, nil, nil
     clear_binds()
     overlay:remove()
     mp.set_property_native('user-data/dfreel/playlist-open', false)
@@ -757,6 +844,13 @@ mp.add_key_binding(nil, 'close', close_drawer)
 
 mp.observe_property('playlist', 'native', function()
     update_button()
+    if state.open then
+        rebuild_items()
+        render()
+    end
+end)
+mp.register_event('file-loaded', function()
+    media.file_loaded()
     if state.open then
         rebuild_items()
         render()

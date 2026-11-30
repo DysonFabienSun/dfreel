@@ -30,10 +30,13 @@ New-ItemProperty -Path $classKey -Name 'FriendlyAppName' -Value 'DFReel' -Force 
 New-ItemProperty -Path $application -Name 'ApplicationName' -Value 'DFReel' -Force | Out-Null
 New-ItemProperty -Path $application -Name 'ApplicationIcon' -Value $playerIcon -Force | Out-Null
 New-ItemProperty -Path $capabilities -Name 'ApplicationName' -Value 'DFReel' -Force | Out-Null
-New-ItemProperty -Path $capabilities -Name 'ApplicationDescription' -Value 'Portable DFReel video player' -Force | Out-Null
+New-ItemProperty -Path $capabilities -Name 'ApplicationDescription' -Value 'Portable DFReel media player' -Force | Out-Null
 New-ItemProperty -Path $capabilities -Name 'ApplicationIcon' -Value $playerIcon -Force | Out-Null
 New-ItemProperty -Path $registered -Name 'DFReel' -Value 'Software\DFReel\Capabilities' -Force | Out-Null
-foreach ($extension in '.mp4', '.mkv', '.mov', '.webm', '.avi', '.m4v', '.ts', '.mts', '.m2ts', '.wmv', '.mpg', '.mpeg', '.flv') {
+$videoExtensions = '.mp4', '.mkv', '.mov', '.webm', '.avi', '.m4v', '.ts', '.mts', '.m2ts', '.wmv', '.mpg', '.mpeg', '.flv'
+$audioExtensions = '.aac', '.ac3', '.aiff', '.ape', '.au', '.dsf', '.dts', '.flac', '.m4a', '.mka', '.mp3',
+    '.mp4a', '.oga', '.ogg', '.opus', '.spx', '.tak', '.tta', '.wav', '.weba', '.wma', '.wv'
+foreach ($extension in $videoExtensions + $audioExtensions) {
     New-ItemProperty -Path $associations -Name $extension -Value $progId -Force | Out-Null
     $openWith = Join-Path $classes "$extension\OpenWithProgids"
     if (!(Test-Path -LiteralPath $openWith)) { New-Item -Path $openWith -Force | Out-Null }

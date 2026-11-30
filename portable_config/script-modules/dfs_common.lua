@@ -56,6 +56,11 @@ end
 
 function M.button(name, data)
     mp.commandv('script-message-to', 'uosc', 'set-button', name, utils.format_json(data))
+    local property = 'user-data/dfreel/hidden-buttons/' .. name
+    local hidden = data.hide == true
+    if hidden ~= mp.get_property_bool(property, false) then
+        mp.set_property_bool(property, hidden)
+    end
 end
 
 function M.binding(name)

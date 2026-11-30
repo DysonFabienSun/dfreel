@@ -21,7 +21,7 @@ Requires Windows 11 on an `x86-64-v3` CPU. From a writable folder:
 
 Drop files or a folder onto the window (`Shift`+drop appends to the playlist), press **Ctrl+O** to browse files, or press **Ctrl+L** to open a path or URL from the clipboard.
 
-To add **DFReel** to Windows *Open with* and *Default apps* (current user only, reversible):
+To add **DFReel** to Windows *Open with* and *Default apps* for video and audio files (current user only, reversible):
 
 ```powershell
 .\setup\register-file-assoc.ps1
@@ -34,7 +34,7 @@ The NVIDIA HDR range policy, `amix` filter graph, fixed-size HUD feedback badges
 
 - **Always-on Windows HDR (`dfs-hdr-policy.lua`):** Drives the D3D11 swapchain directly—passing PQ/HLG content through in native HDR while keeping SDR videos at desktop SDR brightness. Automatically applies `limited` color range to matching NVIDIA ShadowPlay HDR filenames, and adds a toolbar badge (**Alt+H**) to preview **BT.2390** or **Hable** SDR tone-mapping live.
 - **Smart capture audio mixer (`dfs-audio-mix.lua`):** Automatically mixes mono/stereo gameplay stems (Game + Mic/Discord) using a 48 kHz stereo `amix` graph while leaving multilingual dubs, 5.1+ surround films, and commentary tracks in normal single-track mode. Click the mixer badge or press **Alt+A** to solo or toggle individual stems.
-- **Right-side playlist drawer (`dfs-playlist.lua`):** Opening a file automatically queues sibling videos from the same folder (`autoload`). Press **P** (or click the playlist icon) to open a dark-slate playlist card on the right with instant type-to-filter, inline reorder/remove controls, and **\[** / **\]** quick-switching without dimming the video.
+- **Right-side playlist drawer (`dfs-playlist.lua`)** — Opening a video queues sibling videos from the same folder. Opening an audio file also includes audio siblings for the session. Press **P** or click the playlist icon to open the drawer. Use **Folder audio** to include audio from the folder, **Extensions** to show or hide file suffixes, and the up/down arrows to reverse the queue. Click a row to play it with the drawer open. Type to filter, reorder or remove items inline, and use **\[** / **\]** to switch files.
 - **In-player Trim & Share (`dfs-trim-share.lua`):** Mark **In** (`I`) and **Out** (`O`) on the timeline and press **Ctrl+S** to export **Native MP4**, **Web MP4** (up to 1080p60, 10 MiB target), or a **Lossless fast cut** in the background. With no marks set, either MP4 preset exports the whole clip. Exports save to `Videos\DFReel Shares` and copy the output file straight to the Windows clipboard.
 - **Borderless HUD & frame tools (`dfs-feedback.lua`, `dfs-quick-seek.lua`):** Controls stay hidden until you pause or hover near an edge, paired with fixed-size center playback/seek/volume badges, `thumbfast` seek previews, `-40s` instant-replay jumps (**G**), and SDR-mapped PNG frame capture (**Ctrl+C** / **S**).
 
