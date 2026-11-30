@@ -16,7 +16,8 @@ local options = {
 require('mp.options').read_options(options, 'dfs_playlist')
 
 local overlay = mp.create_osd_overlay('ass-events')
-overlay.z = 1100
+-- The drawer can overlap uosc's playback controls in a short window.
+overlay.z = 2100
 
 local function bgr(hex)
     return hex:sub(5, 6) .. hex:sub(3, 4) .. hex:sub(1, 2)
@@ -25,7 +26,6 @@ end
 -- Palette aligned with DFSorter Dark Theme (theme.py)
 local PALETTE = {
     panel       = bgr('181C21'),
-    header      = bgr('1D232A'),
     search_bg   = bgr('13171C'),
     border      = bgr('2D343D'),
     border_hi   = bgr('3D929B'),
@@ -52,6 +52,13 @@ local AUDIO_PALETTE = {
     accent = bgr('C0A8EE'),
 }
 
+local HEADER_BUTTONS = {
+    {id = 'close', icon = 'close', label = 'Close playlist'},
+    {id = 'extensions', icon = 'label', label = 'Show file extensions', active_label = 'Hide file extensions'},
+    {id = 'audio', icon = 'music_note', label = 'Show audio files', active_label = 'Hide audio files'},
+    {id = 'reverse', icon = 'swap_vert', label = 'Reverse playlist'},
+}
+
 local state = {
     open = false,
     show_extensions = options.show_extensions,
@@ -64,6 +71,7 @@ local state = {
     hover_row = nil,     -- 1-based index in state.items
     hover_action = nil,  -- 'up' | 'down' | 'remove' | nil on hover_row
     hover_header = nil,
+    end_inset = 0,
     geom = nil,          -- cached panel geometry in OSD pixels
     binds = {},
 }
@@ -142,26 +150,30 @@ local function current_folder_label(playlist)
     return dir:match('([^\\/]+)$') or ''
 end
 
-local function clamp_scroll()
-    local visible = math.max(1, options.max_rows)
+local function visible_rows()
+    return state.geom and state.geom.visible_rows or math.max(1, options.max_rows)
+end
+
+local function clamp_scroll(visible)
+    visible = visible or visible_rows()
     local max_scroll = math.max(0, #state.items - visible)
     state.scroll = math.max(0, math.min(state.scroll, max_scroll))
 end
 
-local function ensure_cursor_visible()
+local function ensure_cursor_visible(visible)
     if #state.items == 0 then
         state.cursor = 0
         state.scroll = 0
         return
     end
     state.cursor = math.max(1, math.min(state.cursor, #state.items))
-    local visible = math.max(1, options.max_rows)
+    visible = visible or visible_rows()
     if state.cursor - 1 < state.scroll then
         state.scroll = state.cursor - 1
     elseif state.cursor > state.scroll + visible then
         state.scroll = state.cursor - visible
     end
-    clamp_scroll()
+    clamp_scroll(visible)
 end
 
 local function rebuild_items(preserve_pos)
@@ -232,11 +244,11 @@ local function hit_test(mx, my)
     if mx < g.x0 or mx > g.x1 or my < g.y0 or my > g.y1 then
         return 'outside'
     end
-    if my >= g.close_y0 and my <= g.close_y1 then
-        if mx >= g.close_x0 and mx <= g.close_x1 then return 'close' end
-        if mx >= g.ext_x0 and mx <= g.ext_x1 then return 'extensions' end
-        if mx >= g.audio_x0 and mx <= g.audio_x1 then return 'audio' end
-        if state.total > 1 and mx >= g.reverse_x0 and mx <= g.reverse_x1 then return 'reverse' end
+    if my >= g.buttons_y0 and my <= g.buttons_y1 then
+        for i, button in ipairs(HEADER_BUTTONS) do
+            local left = g.buttons_x[i]
+            if mx >= left and mx <= left + g.button_size then return button.id, nil, true end
+        end
     end
     if my >= g.list_y0 and my <= g.list_y1 and #state.items > 0 then
         local rel = math.floor((my - g.list_y0) / g.row_step)
@@ -267,8 +279,8 @@ local function update_hover()
     local prev_row, prev_act, prev_header = state.hover_row, state.hover_action, state.hover_header
     state.hover_row, state.hover_action, state.hover_header = nil, nil, nil
     if pos and pos.hover ~= false and pos.x and pos.y then
-        local zone, idx = hit_test(pos.x, pos.y)
-        if zone == 'close' or zone == 'audio' or zone == 'reverse' or zone == 'extensions' then
+        local zone, idx, header = hit_test(pos.x, pos.y)
+        if header then
             state.hover_header = zone
         elseif zone == 'up' or zone == 'down' or zone == 'remove' then
             state.hover_row = idx
@@ -292,51 +304,51 @@ render = function()
     local hidpi = mp.get_property_number('display-hidpi-scale', 1)
     local full = mp.get_property_bool('fullscreen') or mp.get_property_bool('window-maximized')
     local dpi = hidpi * (full and options.scale_fullscreen or options.scale)
+    local available_h = h - state.end_inset
+    if state.end_inset > 0 then
+        -- Keep a row accessible beneath the end notice in short windows.
+        dpi = math.min(dpi, math.max(0.6 * hidpi, available_h / (178 + options.row_height)))
+    end
 
     local margin = math.floor(16 * dpi + 0.5)
     local pad = math.floor(12 * dpi + 0.5)
-    local panel_w = math.min(math.floor(options.width * dpi + 0.5), math.max(300, w - margin * 2))
+    local panel_w = math.min(math.floor(options.width * dpi + 0.5), math.max(1, w - margin * 2))
     local row_h = math.floor(options.row_height * dpi + 0.5)
     local row_gap = math.max(1, math.floor(2 * dpi + 0.5))
     local row_step = row_h + row_gap
 
-    local title_h = math.floor(52 * dpi + 0.5)
-    local wrap_header = panel_w < 410 * dpi
-    local button_dpi = math.min(dpi, panel_w / 320)
-    local button_size = math.floor(28 * button_dpi + 0.5)
-    local header_h = title_h + (wrap_header and button_size + pad or 0)
+    local header_h = math.floor(52 * dpi + 0.5)
+    local button_dpi = math.min(dpi, panel_w / 280)
+    local button_size = math.floor(30 * button_dpi + 0.5)
     local search_h = math.floor(38 * dpi + 0.5)
     local footer_h = math.floor(32 * dpi + 0.5)
     local top_block = header_h + search_h + pad
 
-    local avail_list_h = math.max(row_h, h - margin * 2 - top_block - footer_h - pad)
+    local avail_list_h = math.max(row_h, available_h - margin * 2 - top_block - footer_h - pad)
     local max_fit = math.max(1, math.min(options.max_rows, math.floor((avail_list_h + row_gap) / row_step)))
     local shown_rows = math.max(1, math.min(#state.items, max_fit))
-    clamp_scroll()
-    if #state.items > 0 and state.scroll > math.max(0, #state.items - max_fit) then
-        state.scroll = math.max(0, #state.items - max_fit)
+    if not state.geom or state.geom.visible_rows ~= max_fit then
+        ensure_cursor_visible(max_fit)
+    else
+        clamp_scroll(max_fit)
     end
 
     local list_h = shown_rows * row_step - row_gap
     local panel_h = top_block + list_h + pad + footer_h
     local x1 = w - margin
     local x0 = x1 - panel_w
-    local y0 = margin
+    local y0 = math.floor(state.end_inset + margin + 0.5)
     local y1 = y0 + panel_h
 
     local list_y0 = y0 + top_block
     local list_y1 = list_y0 + list_h
-    local close_x1 = x1 - pad
-    local close_x0 = close_x1 - button_size
-    local close_y0 = y0 + (wrap_header and title_h or math.floor((title_h - button_size) / 2))
-    local close_y1 = close_y0 + button_size
+    local buttons_y0 = y0 + math.floor((header_h - button_size) / 2)
+    local buttons_y1 = buttons_y0 + button_size
     local button_gap = math.floor(6 * button_dpi)
-    local ext_x1 = close_x0 - button_gap
-    local ext_x0 = ext_x1 - math.floor(100 * button_dpi)
-    local audio_x1 = ext_x0 - button_gap
-    local audio_x0 = audio_x1 - math.floor(110 * button_dpi)
-    local reverse_x1 = audio_x0 - button_gap
-    local reverse_x0 = reverse_x1 - button_size
+    local buttons_x = {}
+    for i = 1, #HEADER_BUTTONS do
+        buttons_x[i] = x1 - pad - button_size - (i - 1) * (button_size + button_gap)
+    end
     local scroll_reserve = (#state.items > max_fit) and math.floor(8 * dpi + 0.5) or 0
     local row_x0 = x0 + pad
     local row_x1 = x1 - pad - scroll_reserve
@@ -357,10 +369,7 @@ render = function()
         x0 = x0, y0 = y0, x1 = x1, y1 = y1,
         list_y0 = list_y0, list_y1 = list_y1,
         row_h = row_h, row_step = row_step, visible_rows = max_fit,
-        close_x0 = close_x0, close_y0 = close_y0, close_x1 = close_x1, close_y1 = close_y1,
-        audio_x0 = audio_x0, audio_x1 = audio_x1,
-        ext_x0 = ext_x0, ext_x1 = ext_x1,
-        reverse_x0 = reverse_x0, reverse_x1 = reverse_x1,
+        buttons_x = buttons_x, buttons_y0 = buttons_y0, buttons_y1 = buttons_y1, button_size = button_size,
         can_reorder = can_reorder,
         act_s = act_s,
         actions_start_x = actions_start_x,
@@ -382,10 +391,9 @@ render = function()
 
     -- Soft drop backdrop + main dark-slate panel
     fill_rect(lines, x0 - 1, y0 - 1, x1 + 1, y1 + 1, radius + 1, '000000', 0.28)
-    fill_rect(lines, x0, y0, x1, y1, radius, theme.panel, 0.94, 1 * dpi, PALETTE.border, 0.95)
+    fill_rect(lines, x0, y0, x1, y1, radius, theme.panel, 1, 1 * dpi, PALETTE.border, 0.95)
 
     -- Header title + count/folder subtitle
-    local head_cy = y0 + title_h / 2
     local count_text = state.query ~= ''
         and string.format('%d / %d', #state.items, state.total)
         or string.format('%d %s', state.total, state.total == 1 and 'item' or 'items')
@@ -393,55 +401,42 @@ render = function()
         count_text = count_text .. '  ·  ' .. state.folder
     end
 
-    local title_right = wrap_header and x1 - pad or reverse_x0 - math.floor(8 * dpi)
-    local title_clip = string.format('\\clip(%d,%d,%d,%d)', x0 + pad, y0, title_right, y0 + title_h)
+    local title_right = buttons_x[#HEADER_BUTTONS] - math.floor(10 * dpi)
+    local title_clip = string.format('\\clip(%d,%d,%d,%d)', x0 + pad, y0, title_right, y0 + header_h)
     lines[#lines + 1] = string.format(
-        '{\\an4\\pos(%.1f,%.1f)\\fnSegoe UI Semibold\\fs%d\\bord0\\shad0\\1c&H%s&%s}Playlist{\\fnSegoe UI\\fs%d\\1c&H%s&}   %s',
-        x0 + pad + 2 * dpi, head_cy, font_title, PALETTE.text_hi, title_clip,
-        font_small, PALETTE.text_sec, ass_escape(count_text)
+        '{\\an4\\pos(%.1f,%.1f)\\fnSegoe UI Semibold\\fs%d\\bord0\\shad0\\1c&H%s&%s}Playlist',
+        x0 + pad + 2 * dpi, y0 + 17 * dpi, font_title, PALETTE.text_hi, title_clip
+    )
+    lines[#lines + 1] = string.format(
+        '{\\an4\\pos(%.1f,%.1f)\\fnSegoe UI\\fs%d\\bord0\\shad0\\1c&H%s&%s}%s',
+        x0 + pad + 2 * dpi, y0 + 37 * dpi, font_tiny, PALETTE.text_sec, title_clip, ass_escape(count_text)
     )
 
-    local button_cy = (close_y0 + close_y1) / 2
-    local header_icon_fs = math.floor(18 * button_dpi + 0.5)
-    local header_font_fs = math.floor(14 * button_dpi + 0.5)
-    fill_rect(lines, reverse_x0, close_y0, reverse_x1, close_y1, row_radius,
-        state.hover_header == 'reverse' and PALETTE.hover or PALETTE.search_bg, 0.95, dpi, PALETTE.border, 0.85)
-    lines[#lines + 1] = string.format(
-        '{\\an5\\pos(%.1f,%.1f)\\fnMaterialIconsRound-Regular\\fs%d\\bord0\\shad0\\1c&H%s&}swap_vert',
-        (reverse_x0 + reverse_x1) / 2, button_cy, header_icon_fs,
-        state.total > 1 and PALETTE.text_sec or PALETTE.text_muted
-    )
-
-    local function draw_checkbox(x_start, x_end, label, checked, zone)
-        local tinted = zone == 'audio' and checked
-        local hovered = state.hover_header == zone
-        local bg = hovered and (tinted and theme.active_hov or PALETTE.hover)
-            or (tinted and theme.active_bg or PALETTE.search_bg)
-        local color = tinted and theme.accent or PALETTE.text_sec
-        fill_rect(lines, x_start, close_y0, x_end, close_y1, row_radius,
-            bg, 0.95, button_dpi, tinted and theme.border_hi or PALETTE.border, 0.85)
+    local button_cy = (buttons_y0 + buttons_y1) / 2
+    local header_icon_fs = math.floor(19 * button_dpi + 0.5)
+    local tooltip, tooltip_x
+    for i, button in ipairs(HEADER_BUTTONS) do
+        local id = button.id
+        local active = (id == 'audio' and audio_on) or (id == 'extensions' and state.show_extensions)
+        local hovered = state.hover_header == id
+        local disabled = id == 'reverse' and state.total <= 1
+        local tint = id == 'audio' and AUDIO_PALETTE or PALETTE
+        local left = buttons_x[i]
+        if active or (hovered and not disabled) then
+            local bg = active and (hovered and tint.active_hov or tint.active_bg) or PALETTE.hover
+            fill_rect(lines, left, buttons_y0, left + button_size, buttons_y1, row_radius,
+                bg, 0.95, active and button_dpi or 0, tint.border_hi, 0.85)
+        end
+        local color = disabled and PALETTE.text_muted or active and tint.accent
+            or hovered and PALETTE.text_hi or PALETTE.text_sec
         lines[#lines + 1] = string.format(
             '{\\an5\\pos(%.1f,%.1f)\\fnMaterialIconsRound-Regular\\fs%d\\bord0\\shad0\\1c&H%s&}%s',
-            x_start + 16 * button_dpi, button_cy, header_icon_fs, color,
-            checked and 'check_box' or 'check_box_outline_blank'
+            left + button_size / 2, button_cy, header_icon_fs, color, button.icon
         )
-        lines[#lines + 1] = string.format(
-            '{\\an4\\pos(%.1f,%.1f)\\fnSegoe UI Semibold\\fs%d\\bord0\\shad0\\1c&H%s&}%s',
-            x_start + 30 * button_dpi, button_cy, header_font_fs, color, label
-        )
+        if hovered then
+            tooltip, tooltip_x = active and button.active_label or button.label, left + button_size / 2
+        end
     end
-    draw_checkbox(audio_x0, audio_x1, 'Folder audio', audio_on, 'audio')
-    draw_checkbox(ext_x0, ext_x1, 'Extensions', state.show_extensions, 'extensions')
-
-    -- Header close button
-    if state.hover_header == 'close' then
-        fill_rect(lines, close_x0, close_y0, close_x1, close_y1, math.floor(5 * dpi), PALETTE.hover, 0.95)
-    end
-    lines[#lines + 1] = string.format(
-        '{\\an5\\pos(%.1f,%.1f)\\fnMaterialIconsRound-Regular\\fs%d\\bord0\\shad0\\1c&H%s&\\1a&H%s&}close',
-        (close_x0 + close_x1) / 2, button_cy, header_icon_fs,
-        state.hover_header == 'close' and PALETTE.text_hi or PALETTE.text_sec, alpha_hex(0.92)
-    )
 
     -- Search input bar
     local sx0, sy0 = x0 + pad, y0 + header_h
@@ -605,6 +600,18 @@ render = function()
         '{\\an5\\pos(%.1f,%.1f)\\fnSegoe UI\\fs%d\\bord0\\shad0\\1c&H%s&}Enter play  ·  [ ] prev/next  ·  Ctrl+↑↓ reorder  ·  Del remove',
         (x0 + x1) / 2, div_y + footer_h / 2, font_tiny, PALETTE.text_muted
     )
+
+    if tooltip then
+        local tip_w = math.min((#tooltip * 7 + 20) * dpi, panel_w - 2 * pad)
+        local tip_x = math.max(x0 + pad, math.min(tooltip_x - tip_w / 2, x1 - pad - tip_w))
+        local tip_y = buttons_y1 + 4 * dpi
+        fill_rect(lines, tip_x, tip_y, tip_x + tip_w, tip_y + 24 * dpi, row_radius,
+            PALETTE.search_bg, 1, dpi, PALETTE.border, 1)
+        lines[#lines + 1] = string.format(
+            '{\\an5\\pos(%.1f,%.1f)\\fnSegoe UI\\fs%d\\bord0\\shad0\\1c&H%s&}%s',
+            tip_x + tip_w / 2, tip_y + 12 * dpi, font_tiny, PALETTE.text_hi, tooltip
+        )
+    end
 
     overlay.res_x, overlay.res_y = w, h
     overlay.data = table.concat(lines, '\n')
@@ -775,6 +782,8 @@ local function install_binds()
             play_index(idx, true)
         end
     end, {complex = true})
+    -- Rapid drawer clicks must not reach the player's fullscreen shortcut.
+    bind_key('MBTN_LEFT_DBL', 'double_click', function() end)
     bind_key('Alt+MBTN_LEFT', 'alt_click', function(info)
         if info.event == 'up' then return end
         local pos = mp.get_property_native('mouse-pos')
@@ -809,7 +818,7 @@ end
 open_drawer = function()
     if state.open then return end
     mp.commandv('script-message-to', 'uosc', 'close-menu')
-    mp.commandv('script-message-to', 'uosc', 'disable-elements', 'dfs-playlist', 'volume,top_bar')
+    mp.commandv('script-message-to', 'uosc', 'disable-elements', 'dfs-playlist', 'volume')
     state.open = true
     state.query = ''
     state.hover_row, state.hover_action, state.hover_header = nil, nil, nil
@@ -863,6 +872,10 @@ mp.observe_property('playlist-pos', 'number', function()
     end
 end)
 mp.observe_property('osd-dimensions', 'native', function()
+    if state.open then render() end
+end)
+mp.observe_property('user-data/dfreel/playlist-end-inset', 'number', function(_, inset)
+    state.end_inset = inset or 0
     if state.open then render() end
 end)
 mp.observe_property('fullscreen', 'bool', function()
