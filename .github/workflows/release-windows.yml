@@ -1,0 +1,174 @@
+name: Windows packages and release
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+    tags:
+      - 'v[0-9]*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing annotated vX.Y.Z tag. Leave blank to build without a release.
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-packages-${{ inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: windows-2025
+    env:
+      RELEASE_TAG: ${{ inputs.tag || (github.ref_type == 'tag' && github.ref_name) || '' }}
+      INNO_VERSION: '6.7.3'
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.tag && format('refs/tags/{0}', inputs.tag) || github.ref }}
+          persist-credentials: false
+
+      - name: Set package version and read release notes
+        id: version
+        shell: pwsh
+        run: |
+          $output = Join-Path $env:RUNNER_TEMP 'dfreel-release'
+          New-Item -ItemType Directory -Path $output -Force | Out-Null
+          $version = '0.0.0'
+          if ($env:RELEASE_TAG) {
+            if ($env:RELEASE_TAG -cnotmatch '^v[0-9]+\.[0-9]+\.[0-9]+$') {
+              throw 'Use an annotated vX.Y.Z tag.'
+            }
+            $version = $env:RELEASE_TAG.Substring(1)
+            $tagRef = "refs/tags/$env:RELEASE_TAG"
+            # Restore the annotation if checkout fetched the peeled commit.
+            git fetch --force --no-tags origin "${tagRef}:${tagRef}"
+            if ($LASTEXITCODE -ne 0) { throw 'Cannot fetch the release tag.' }
+            $commit = git rev-parse "${tagRef}^{commit}"
+            if ($LASTEXITCODE -ne 0 -or $commit -ne (git rev-parse HEAD)) {
+              throw 'The tag does not identify the checked-out source.'
+            }
+            $type = git cat-file -t $tagRef
+            if ($LASTEXITCODE -ne 0 -or $type -ne 'tag') {
+              throw 'The release requires an annotated tag with a changelog.'
+            }
+            [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
+            $changelog = git for-each-ref '--format=%(contents)' $tagRef | Out-String
+            if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($changelog)) {
+              throw 'Cannot read a changelog from the release tag.'
+            }
+            $quickStart = Get-Content -LiteralPath '.github/release-quickstart.md' -Raw
+            $notes = $changelog.TrimEnd() + "`n`n" + $quickStart.TrimEnd() + "`n"
+            Set-Content -LiteralPath (Join-Path $output 'release-notes.md') -Value $notes -NoNewline -Encoding utf8
+          }
+          "number=$version" >> $env:GITHUB_OUTPUT
+
+      - uses: actions/cache@v4
+        with:
+          path: cache/release-dependencies
+          key: dfreel-windows-x64-inno-${{ env.INNO_VERSION }}-${{ hashFiles('setup/dependencies.json') }}
+
+      - name: Install pinned Inno Setup compiler
+        shell: pwsh
+        run: |
+          . ./setup/dependencies.ps1
+          $cache = (New-Item -ItemType Directory -Path 'cache/release-dependencies' -Force).FullName
+          $tool = Get-VerifiedDependency ([pscustomobject]@{
+            name = 'Inno Setup'
+            url = "https://github.com/jrsoftware/issrc/releases/download/is-$($env:INNO_VERSION.Replace('.', '_'))/innosetup-$env:INNO_VERSION.exe"
+            sha256 = '9c73c3bae7ed48d44112a0f48e66742c00090bdb5bef71d9d3c056c66e97b732'
+          }) $cache
+          $destination = Join-Path $env:RUNNER_TEMP 'dfreel-inno'
+          $process = Start-Process -FilePath $tool -ArgumentList @(
+            '/VERYSILENT', '/SUPPRESSMSGBOXES', '/CURRENTUSER', '/NORESTART', '/NOICONS', ('/DIR="{0}"' -f $destination)
+          ) -WindowStyle Hidden -Wait -PassThru
+          $compiler = Join-Path $destination 'ISCC.exe'
+          if ($process.ExitCode -ne 0 -or !(Test-Path -LiteralPath $compiler -PathType Leaf)) {
+            throw "Inno Setup installation failed (exit $($process.ExitCode))."
+          }
+          "DFREEL_ISCC=$compiler" >> $env:GITHUB_ENV
+
+      - name: Build portable ZIP and installer
+        shell: pwsh
+        env:
+          PACKAGE_VERSION: ${{ steps.version.outputs.number }}
+        run: |
+          ./packaging/build-release.ps1 -Version $env:PACKAGE_VERSION -IsccPath $env:DFREEL_ISCC `
+            -CacheDirectory ./cache/release-dependencies -OutputDirectory "$env:RUNNER_TEMP/dfreel-release" -NoProxy
+
+      - name: Verify installer registration and removal
+        shell: pwsh
+        env:
+          PACKAGE_VERSION: ${{ steps.version.outputs.number }}
+        run: |
+          $installer = Join-Path $env:RUNNER_TEMP "dfreel-release/DFReel-v$env:PACKAGE_VERSION-Windows-x64-Setup.exe"
+          $install = Join-Path $env:RUNNER_TEMP 'DFReel installer check'
+          $launcher = Join-Path $install 'DFReel.exe'
+          $uninstaller = Join-Path $install 'unins000.exe'
+          $command = 'HKCU:/Software/Classes/DFReel.Video/shell/open/command'
+          $silent = '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART'
+          if (Test-Path -LiteralPath $command) { throw 'DFReel is already registered on the runner.' }
+          try {
+            $arguments = $silent + @('/TASKS=explorer', ('/DIR="{0}"' -f $install))
+            $process = Start-Process -FilePath $installer -ArgumentList $arguments -WindowStyle Hidden -Wait -PassThru
+            if ($process.ExitCode -ne 0 -or !(Test-Path -LiteralPath $launcher -PathType Leaf)) {
+              throw "DFReel installation failed (exit $($process.ExitCode))."
+            }
+            if ((Get-Item -LiteralPath $command).GetValue('') -cne ('"{0}" "%1"' -f $launcher)) {
+              throw 'Explorer registration points to the wrong launcher.'
+            }
+          } finally {
+            if (Test-Path -LiteralPath $uninstaller -PathType Leaf) {
+              $process = Start-Process -FilePath $uninstaller -ArgumentList $silent -WindowStyle Hidden -Wait -PassThru
+              if ($process.ExitCode -ne 0 -or (Test-Path -LiteralPath $launcher) -or (Test-Path -LiteralPath $command)) {
+                throw "DFReel uninstall did not clean up the launcher and Explorer registration (exit $($process.ExitCode))."
+              }
+            }
+          }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dfreel-windows-x64
+          path: ${{ runner.temp }}/dfreel-release/
+          if-no-files-found: error
+          compression-level: 0
+
+  draft:
+    if: (github.event_name == 'push' && github.ref_type == 'tag') || (github.event_name == 'workflow_dispatch' && inputs.tag != '')
+    needs: build
+    runs-on: windows-2025
+    permissions:
+      contents: write
+    env:
+      RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: dfreel-windows-x64
+          path: release
+      - name: Create or refresh the GitHub release draft
+        shell: pwsh
+        run: |
+          $tag = $env:RELEASE_TAG
+          $baseName = "DFReel-$tag-Windows-x64"
+          $assets = "./release/$baseName.zip", "./release/$baseName-Setup.exe", './release/SHA256SUMS.txt'
+          $notes = './release/release-notes.md'
+          foreach ($file in ($assets + $notes)) {
+            if (!(Test-Path -LiteralPath $file -PathType Leaf)) { throw "Missing release file $file." }
+          }
+          $releases = gh api --paginate "repos/$env:GITHUB_REPOSITORY/releases?per_page=100" --jq '.[] | {tag_name, draft}'
+          if ($LASTEXITCODE -ne 0) { throw 'Cannot check existing GitHub releases.' }
+          $existing = $releases | ForEach-Object { $_ | ConvertFrom-Json } | Where-Object tag_name -CEQ $tag
+          if ($existing) {
+            if (@($existing).Count -ne 1 -or !$existing.draft) { throw "Release $tag already exists outside a single draft." }
+            gh release upload $tag @assets --clobber
+            if ($LASTEXITCODE -ne 0) { throw "Cannot refresh draft assets for $tag." }
+          } else {
+            gh release create $tag @assets --title "DFReel $tag" --notes-file $notes --verify-tag --draft
+            if ($LASTEXITCODE -ne 0) { throw "Cannot create a draft for $tag." }
+          }

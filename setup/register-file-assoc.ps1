@@ -1,5 +1,5 @@
 [CmdletBinding(SupportsShouldProcess)]
-param()
+param([switch]$UsePrebuiltLauncher)
 
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'windows-associations.ps1')
@@ -22,7 +22,11 @@ $newWindowCommand = Join-Path $newWindowVerb 'command'
 $icon = Join-Path $classes "$progId\DefaultIcon"
 $playerIcon = '"{0}",0' -f $iconFile
 if (!$PSCmdlet.ShouldProcess('Current user', 'Register DFReel in Windows Default Apps and Open With')) { return }
-Build-DFReelLauncher $root
+if ($UsePrebuiltLauncher) {
+    if (!(Test-Path -LiteralPath (Join-Path $root 'DFReel.exe') -PathType Leaf)) { throw 'Missing bundled DFReel.exe.' }
+} else {
+    Build-DFReelLauncher $root
+}
 
 foreach ($key in $registered, $associations, $command, $newWindowCommand, $icon, $application) {
     if (!(Test-Path -LiteralPath $key)) { New-Item -Path $key -Force | Out-Null }

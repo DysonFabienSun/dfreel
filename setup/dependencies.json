@@ -4,6 +4,7 @@
     {
       "name": "mpv",
       "url": "https://github.com/shinchiro/mpv-winbuild-cmake/releases/download/20261111/mpv-x86_64-v3-20261111-git-bcde6b93cc.7z",
+      "mirror_url": "https://github.com/DysonFabienSun/dfreel/releases/download/dependencies-windows-x64-2026-11-11/mpv-x86_64-v3-20261111-git-bcde6b93cc.7z",
       "sha256": "804e18a59dc556c00dacac17e2aa4e6ed9aedd6dd985783b22b62efabaab141e",
       "install": {
         "mpv.exe": "mpv.exe",
@@ -18,6 +19,9 @@
       "install": {
         "ffmpeg-n9.0.2-17-g2a571b6068-win64-gpl-9.0/bin/ffmpeg.exe": "ffmpeg.exe",
         "ffmpeg-n9.0.2-17-g2a571b6068-win64-gpl-9.0/bin/ffprobe.exe": "ffprobe.exe"
+      },
+      "release_install": {
+        "ffmpeg-n9.0.2-17-g2a571b6068-win64-gpl-9.0/LICENSE.txt": "licenses/ffmpeg/LICENSE.txt"
       }
     },
     {
@@ -44,6 +48,46 @@
       "sha256": "5d2f5491edf1c9857932a4fd816413651d110345e7e57b5ad915f74fb4d516ca",
       "install": {
         "autoload.lua": "portable_config/scripts/autoload.lua"
+      }
+    },
+    {
+      "name": "mpv-copyright",
+      "url": "https://raw.githubusercontent.com/mpv-player/mpv/bcde6b93cca4d128d84e1a60d1a6db2cd81c889e/Copyright",
+      "cache_name": "mpv-Copyright",
+      "sha256": "bfe9ee4cceabcb8ecbfadf208d04156f73d801e6a57369a5606bb8341e204a23",
+      "release_only": true,
+      "install": {
+        "mpv-Copyright": "licenses/mpv/Copyright"
+      }
+    },
+    {
+      "name": "mpv-gpl",
+      "url": "https://raw.githubusercontent.com/mpv-player/mpv/bcde6b93cca4d128d84e1a60d1a6db2cd81c889e/LICENSE.GPL",
+      "cache_name": "mpv-LICENSE.GPL",
+      "sha256": "edaef632cbb643e4e7a221717a6c441a4c1a7c918e6e4d56debc3d8739b233f6",
+      "release_only": true,
+      "install": {
+        "mpv-LICENSE.GPL": "licenses/mpv/LICENSE.GPL"
+      }
+    },
+    {
+      "name": "mpv-lgpl",
+      "url": "https://raw.githubusercontent.com/mpv-player/mpv/bcde6b93cca4d128d84e1a60d1a6db2cd81c889e/LICENSE.LGPL",
+      "cache_name": "mpv-LICENSE.LGPL",
+      "sha256": "72b672113d642cbb8ef5dcc76938db801983c56e50b1400ab930f1a64d6dc8d9",
+      "release_only": true,
+      "install": {
+        "mpv-LICENSE.LGPL": "licenses/mpv/LICENSE.LGPL"
+      }
+    },
+    {
+      "name": "uosc-lgpl",
+      "url": "https://raw.githubusercontent.com/tomasklaen/uosc/d124c2c930d69446448022851373e00ae592390d/LICENSE.LGPL",
+      "cache_name": "uosc-LICENSE.LGPL",
+      "sha256": "dc626520dcd53a22f727af3ee42c770e56c97a64fe3adb063799d8ab032fe551",
+      "release_only": true,
+      "install": {
+        "uosc-LICENSE.LGPL": "licenses/uosc/LICENSE.LGPL"
       }
     }
   ]

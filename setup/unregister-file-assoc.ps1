@@ -1,5 +1,5 @@
 [CmdletBinding(SupportsShouldProcess)]
-param()
+param([switch]$OnlyIfOwned)
 
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'windows-associations.ps1')
@@ -13,7 +13,10 @@ $command = Join-Path $classKey 'shell\open\command'
 $root = Split-Path -Parent $PSScriptRoot
 $player = Join-Path $root 'mpv.exe'
 $expectedCommands = (Get-DFReelOpenCommand $root), ('"{0}" -- "%1"' -f $player)
-if ((Test-Path -LiteralPath $command) -and (Get-Item -LiteralPath $command).GetValue('') -notin $expectedCommands) {
+$commandExists = Test-Path -LiteralPath $command
+$registeredCommand = if ($commandExists) { (Get-Item -LiteralPath $command).GetValue('') }
+if ($OnlyIfOwned -and $registeredCommand -notin $expectedCommands) { return }
+if ($commandExists -and $registeredCommand -notin $expectedCommands) {
     throw 'A different DFReel installation owns this registration.'
 }
 if (!$PSCmdlet.ShouldProcess('Current user', 'Remove DFReel registration')) { return }

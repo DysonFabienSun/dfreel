@@ -10,7 +10,12 @@
 
 ## Quick Start
 
-Requires Windows 11 on an `x86-64-v3` CPU. From a writable folder:
+Requires Windows 11 on an `x86-64-v3` CPU. Package downloads will appear on
+[GitHub Releases](https://github.com/DysonFabienSun/dfreel/releases). Run the
+installer for a Start menu shortcut and optional **Open with** integration, or
+unzip the portable package into a writable folder and open `DFReel.exe`.
+
+To run from a source checkout, use a writable folder and run:
 
 ```powershell
 .\setup-player.ps1
@@ -27,6 +32,8 @@ To add **DFReel** to Windows *Open with* and *Default apps* for video and audio 
 .\setup\register-file-assoc.ps1
 # Remove later with: .\setup\unregister-file-assoc.ps1
 ```
+
+From the portable ZIP, pass `-UsePrebuiltLauncher` to the registration script.
 
 Files opened through this registration reuse the DFReel window. Opening a clip already in the playlist selects it in place and keeps the playlist order. Opening a file outside the playlist builds a new queue around that file. If DFReel is the default player, choose **Open in new DFReel window** in Explorer's extended context menu for a separate window. You can also run `DFReel.exe --new-window "path\to\clip.mp4"`.
 
@@ -67,4 +74,4 @@ All portable configuration lives under `portable_config/`:
 
 ## License
 
-DFReel configuration, Lua scripts, and setup scripts are released under the [MIT License](LICENSE). Downloaded runtime binaries and upstream scripts retain their respective licenses.
+DFReel configuration, Lua scripts, and setup scripts are released under the [MIT License](LICENSE). Third-party components retain their respective licenses. See [packaging and releases](packaging/README.md) for the Windows build process and pinned dependencies.
