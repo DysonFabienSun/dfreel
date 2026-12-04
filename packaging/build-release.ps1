@@ -3,8 +3,7 @@ param(
     [Parameter(Mandatory)][ValidatePattern('^[0-9]+\.[0-9]+\.[0-9]+$')][string]$Version,
     [Parameter(Mandatory)][string]$IsccPath,
     [string]$CacheDirectory = (Join-Path $PSScriptRoot '../cache'),
-    [string]$OutputDirectory = (Join-Path $PSScriptRoot '../cache/releases'),
-    [switch]$NoProxy
+    [string]$OutputDirectory = (Join-Path $PSScriptRoot '../cache/releases')
 )
 
 $ErrorActionPreference = 'Stop'
@@ -36,7 +35,7 @@ try {
         Copy-Item -LiteralPath (Join-Path $root $file) -Destination $destination
     }
 
-    & (Join-Path $root 'setup-player.ps1') -CacheDirectory $CacheDirectory -InstallRoot $payload -NoProxy:$NoProxy -ReleasePayload
+    & (Join-Path $root 'setup-player.ps1') -CacheDirectory $CacheDirectory -InstallRoot $payload -ReleasePayload
     Copy-Item -LiteralPath (Join-Path $root 'setup/dependencies.json') -Destination (Join-Path $payload 'licenses/dependencies.json')
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'THIRD-PARTY-NOTICES.txt') -Destination $payload
     . (Join-Path $root 'setup/windows-associations.ps1')

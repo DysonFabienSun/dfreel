@@ -1,6 +1,5 @@
 [CmdletBinding()]
 param(
-    [switch]$NoProxy,
     [string]$CacheDirectory = (Join-Path $PSScriptRoot 'cache'),
     [string]$InstallRoot = $PSScriptRoot,
     [switch]$ReleasePayload
@@ -16,19 +15,8 @@ $cache = (New-Item -ItemType Directory -Force -Path $CacheDirectory).FullName
 $lock = [IO.File]::Open((Join-Path $cache 'setup.lock'), 'OpenOrCreate', 'ReadWrite', 'None')
 try {
     $archives = @{}
-    if (!$NoProxy -and !(Get-Command proxyon -ErrorAction SilentlyContinue) -and
-        (Test-Path -LiteralPath $PROFILE)) {
-        . $PROFILE
-    }
-    $useProxy = !$NoProxy -and (Get-Command proxyon -ErrorAction SilentlyContinue) -and
-        (Get-Command proxyoff -ErrorAction SilentlyContinue)
-    try {
-        if ($useProxy) { proxyon }
-        foreach ($dependency in $dependencies) {
-            $archives[$dependency.name] = Get-VerifiedDependency $dependency $cache
-        }
-    } finally {
-        if ($useProxy) { proxyoff }
+    foreach ($dependency in $dependencies) {
+        $archives[$dependency.name] = Get-VerifiedDependency $dependency $cache
     }
     $stage = Join-Path $cache ("setup-" + [guid]::NewGuid().ToString('N'))
     New-Item -ItemType Directory -Path $stage | Out-Null

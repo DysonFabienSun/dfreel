@@ -43,8 +43,7 @@ terms, and corresponding-source availability for the exact binaries in the draft
 
 ## Local build
 
-Use PowerShell 7 and Inno Setup 6.7.3. Pass `-NoProxy` to skip the optional local
-proxy helpers.
+Use PowerShell 7 and Inno Setup 6.7.3.
 
 ```powershell
 .\packaging\build-release.ps1 -Version 0.0.0 -IsccPath 'C:\path\to\ISCC.exe'

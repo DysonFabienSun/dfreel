@@ -22,7 +22,7 @@ To run from a source checkout, use a writable folder and run:
 .\mpv.exe
 ```
 
-`setup-player.ps1` downloads and verifies SHA-256 checksums for `mpv`, `FFmpeg`, `uosc`, `thumbfast`, and `autoload` locally inside the folder (`%APPDATA%\mpv` is never used). Pass `-NoProxy` to skip optional PowerShell profile proxy helpers.
+`setup-player.ps1` downloads and verifies SHA-256 checksums for `mpv`, `FFmpeg`, `uosc`, `thumbfast`, and `autoload` locally inside the folder (`%APPDATA%\mpv` is never used).
 
 Drop files or a folder onto the window (`Shift`+drop appends to the playlist), press **Ctrl+O** to browse files, or press **Ctrl+L** to open a path or URL from the clipboard.
 

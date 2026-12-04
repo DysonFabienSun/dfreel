@@ -98,7 +98,7 @@ jobs:
           PACKAGE_VERSION: ${{ steps.version.outputs.number }}
         run: |
           ./packaging/build-release.ps1 -Version $env:PACKAGE_VERSION -IsccPath $env:DFREEL_ISCC `
-            -CacheDirectory ./cache/release-dependencies -OutputDirectory "$env:RUNNER_TEMP/dfreel-release" -NoProxy
+            -CacheDirectory ./cache/release-dependencies -OutputDirectory "$env:RUNNER_TEMP/dfreel-release"
 
       - name: Verify installer registration and removal
         shell: pwsh
