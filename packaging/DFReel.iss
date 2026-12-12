@@ -22,7 +22,7 @@ Name: "explorer"; Description: "Add DFReel to Open with and Windows Default apps
 Source: "{#PayloadDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
-Name: "{userprograms}\DFReel"; Filename: "{app}\DFReel.exe"; WorkingDir: "{app}"
+Name: "{userprograms}\DFSuite\DFReel"; Filename: "{app}\DFReel.exe"; WorkingDir: "{app}"
 
 [Run]
 Filename: "{app}\DFReel.exe"; Description: "Launch DFReel"; Flags: nowait postinstall skipifsilent
