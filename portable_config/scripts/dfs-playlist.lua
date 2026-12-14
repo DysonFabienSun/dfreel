@@ -4,7 +4,12 @@ local utils = require 'mp.utils'
 local common = dofile(mp.find_config_file('script-modules/dfs_common.lua'))
 local media = dofile(mp.find_config_file('script-modules/dfs_playlist_media.lua'))
 
+local autoplay = dofile(mp.find_config_file('script-modules/dfs_autoplay.lua'))
+
 local options = {
+    autoplay = true,
+    short_video_seconds = 30,
+    grace_seconds = 5,
     width = 480,
     row_height = 46,
     max_rows = 12,
@@ -75,6 +80,7 @@ local HEADER_BUTTONS = {
     {id = 'close', icon = 'close', label = 'Close playlist'},
     {id = 'extensions', icon = 'label', label = 'Show file extensions', active_label = 'Hide file extensions'},
     {id = 'audio', icon = 'music_note', label = 'Show audio files', active_label = 'Hide audio files'},
+    {id = 'autoplay', icon = 'playlist_play', label = 'Enable autoplay', active_label = 'Disable autoplay'},
     {id = 'reverse', icon = 'swap_vert', label = 'Reverse playlist'},
 }
 
@@ -323,8 +329,9 @@ render = function()
     local hidpi = mp.get_property_number('display-hidpi-scale', 1)
     local full = mp.get_property_bool('fullscreen') or mp.get_property_bool('window-maximized')
     local dpi = hidpi * (full and options.scale_fullscreen or options.scale)
-    local available_h = h - state.end_inset
-    if state.end_inset > 0 then
+    local inset = math.max(state.end_inset, state.countdown_inset or 0)
+    local available_h = h - inset
+    if inset > 0 then
         -- Keep a row accessible beneath the end notice in short windows.
         dpi = math.min(dpi, math.max(0.6 * hidpi, available_h / (178 + options.row_height)))
     end
@@ -337,7 +344,7 @@ render = function()
     local row_step = row_h + row_gap
 
     local header_h = math.floor(52 * dpi + 0.5)
-    local button_dpi = math.min(dpi, panel_w / 280)
+    local button_dpi = math.min(dpi, panel_w / 320)
     local button_size = math.floor(30 * button_dpi + 0.5)
     local search_h = math.floor(38 * dpi + 0.5)
     local footer_h = math.floor(32 * dpi + 0.5)
@@ -356,7 +363,7 @@ render = function()
     local panel_h = top_block + list_h + pad + footer_h
     local x1 = w - margin
     local x0 = x1 - panel_w
-    local y0 = math.floor(state.end_inset + margin + 0.5)
+    local y0 = math.floor(inset + margin + 0.5)
     local y1 = y0 + panel_h
 
     local list_y0 = y0 + top_block
@@ -436,7 +443,8 @@ render = function()
     local tooltip, tooltip_x
     for i, button in ipairs(HEADER_BUTTONS) do
         local id = button.id
-        local active = (id == 'audio' and audio_on) or (id == 'extensions' and state.show_extensions)
+        local active = (id == 'autoplay' and options.autoplay)
+            or (id == 'audio' and audio_on) or (id == 'extensions' and state.show_extensions)
         local hovered = state.hover_header == id
         local disabled = id == 'reverse' and state.total <= 1
         local tint = id == 'audio' and AUDIO_PALETTE or PALETTE
@@ -643,6 +651,55 @@ render = function()
     overlay:update()
 end
 
+local countdown = mp.create_osd_overlay('ass-events')
+local function draw_countdown(entry, left, hovered)
+    if not entry then
+        countdown:remove()
+        state.countdown_inset = nil
+        if state.open then render() end
+        return
+    end
+    local w, h = mp.get_osd_size()
+    if w <= 0 or h <= 0 then return end
+    local full = mp.get_property_bool('fullscreen') or mp.get_property_bool('window-maximized')
+    local scale = full and options.scale_fullscreen or options.scale
+    local dpi = mp.get_property_number('display-hidpi-scale', 1) * scale
+    local d = math.min(dpi, w / 340, h / 230)
+    local compact = state.open and h < 360*dpi
+    local x, y = 12*d, (compact and 6 or 48)*d
+    local width = math.min(390*d, w - 2*x)
+    local right, bottom = x + width, y + (compact and 77 or 104)*d
+    local split = x + width/2
+    local lines = {}
+    local function label(cx, cy, size, align, color, text)
+        lines[#lines+1] = string.format(
+            [[{\an%d\pos(%.1f,%.1f)\fnSegoe UI Semibold\fs%.1f\bord0\shad0\q2\1c&H%s&\clip(%d,0,%d,%d)}%s]],
+            align, cx, cy, size*d, color, x+10*d, right-10*d, h, text)
+    end
+    fill_rect(lines, x, y, right, bottom, 9*d, '211C18', 0.97)
+    local _, _, name = clean_entry(entry, '?')
+    local title = 'Up next in ' .. math.ceil(left) .. 's'
+    label(x+14*d, y+17*d, 17, 4, 'EEE053', compact and title .. '   ' .. ass_escape(name) or title)
+    if not compact then label(x+14*d, y+39*d, 16, 4, 'F6F4F1', ass_escape(name)) end
+    local bar, by = width-28*d, bottom-49*d
+    fill_rect(lines, x+14*d, by, right-14*d, by+3*d, d, '463F39')
+    fill_rect(lines, x+14*d, by, x+14*d+bar*left/options.grace_seconds, by+3*d, d, 'C3B643')
+    local top = bottom-38*d
+    fill_rect(lines, x+10*d, top, split-3*d, bottom-9*d, 5*d, hovered == 'stay' and '62564C' or '463F39')
+    fill_rect(lines, split+3*d, top, right-10*d, bottom-9*d, 5*d, hovered == 'next' and '655B22' or '433D17')
+    label((x+split)/2, top+14*d, 15, 5, 'F6F4F1', 'Stay  ·  Space')
+    label((right+split)/2, top+14*d, 15, 5, 'EEE053', 'Play next  ·  ]')
+    countdown.res_x, countdown.res_y, countdown.data = w, h, table.concat(lines, '\n')
+    countdown:update()
+    local inset = right + (options.width+32)*dpi > w and bottom or 0
+    if state.countdown_inset ~= inset then
+        state.countdown_inset = inset
+        if state.open then render() end
+    end
+    return {x=x+10*d, y=top, right=right-10*d, bottom=bottom-9*d}
+end
+autoplay.init(options, draw_countdown)
+
 local function play_index(idx, keep_open)
     local item = state.items[idx]
     if not item then return end
@@ -787,6 +844,9 @@ local function install_binds()
         local zone, idx = hit_test(pos.x, pos.y)
         if zone == 'outside' or zone == 'close' then
             close_drawer()
+        elseif zone == 'autoplay' then
+            autoplay.toggle()
+            render()
         elseif zone == 'reverse' then
             reverse_playlist()
         elseif zone == 'extensions' then
@@ -826,6 +886,7 @@ local function install_binds()
     bind_key('any_unicode', 'unicode', function(info)
         if info.event == 'up' then return end
         if info.key_text and info.key_text ~= '' then
+            if autoplay.handle_text(info.key_text) then return end
             -- Let P toggle the drawer closed when no search query has been started yet
             if state.query == '' and (info.key_text == 'p' or info.key_text == 'P') then
                 close_drawer()
