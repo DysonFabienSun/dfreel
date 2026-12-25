@@ -73,6 +73,10 @@ All portable configuration lives under `portable_config/`:
 - `mpv.conf` & `input.conf` — core renderer, window behavior, and shortcuts.
 - `script-opts/dfs_*.conf` — defaults for HDR mode, capture audio heuristics, playlist scale/rows (`dfs_playlist.conf`), highlight offset, and Share output folder/size cap (`dfs_share.conf`).
 
+## Friends
+
+- [LINUX DO](https://linux.do): a Chinese-language tech community
+
 ## License
 
 DFReel configuration, Lua scripts, and setup scripts are released under the [MIT License](LICENSE). Third-party components retain their respective licenses. See [packaging and releases](packaging/README.md) for the Windows build process and pinned dependencies.
